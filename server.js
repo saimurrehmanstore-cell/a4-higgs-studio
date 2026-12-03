@@ -82,7 +82,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.6';
+const VERSION = '1.6.1';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -881,6 +881,14 @@ async function runHfVideo(job) {
       lastErr = e;
       job.providerError = String(e.message || e).slice(0, 600);
       (job.hfErrors = job.hfErrors || []).push({ space: cfg.space, error: String(e.message || e).slice(0, 400) });
+      // FAIL FAST on quota errors (v1.6.1): a ZeroGPU runs-limit / quota
+      // error applies to the whole account, so trying the other Spaces
+      // would only burn more of the user's limited daily runs. Stop here
+      // and surface the quota message directly.
+      if (/zerogpu (runs limit|quota)|exceeded your (free )?zerogpu/i.test(String(e.message || e))) {
+        job.hfQuotaError = true;
+        throw new Error('Hugging Face ki free quota (ZeroGPU limit) khatam ho gayi hai — aaj aur AI videos nahi ban sakengi, quota kal reset hogi. Upstream: ' + String(e.message || e).slice(0, 300));
+      }
       // Fall through to the fallback Space; the real errors stay on the job.
     }
   }
