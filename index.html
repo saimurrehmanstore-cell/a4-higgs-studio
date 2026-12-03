@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A4 Higgs Studio — AI Creative Studio</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root { --bg:#05060a; --panel:#0d0f1a; --panel2:#12152a; --line:#23264a; --txt:#eef0ff; --mut:#9aa0c7; --acc:#7c5cff; --acc2:#00e5ff; --acc3:#ff3ea5; }
+  body { background:var(--bg); color:var(--txt); font-family:'Segoe UI', system-ui, -apple-system, sans-serif; min-height:100vh; overflow-x:hidden; }
+  /* Animated cinematic background */
+  .bgfx { position:fixed; inset:0; z-index:-2; background:
+    radial-gradient(60vw 40vh at 15% -5%, rgba(124,92,255,.35), transparent 60%),
+    radial-gradient(50vw 40vh at 90% 0%, rgba(0,229,255,.22), transparent 60%),
+    radial-gradient(70vw 50vh at 50% 110%, rgba(255,62,165,.18), transparent 60%), var(--bg);
+    animation:bgshift 16s ease-in-out infinite alternate; }
+  @keyframes bgshift { from { filter:hue-rotate(0deg); } to { filter:hue-rotate(40deg); } }
+  .grain { position:fixed; inset:0; z-index:-1; opacity:.05; pointer-events:none;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='0.9'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E"); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 28px; position:sticky; top:0; backdrop-filter:blur(14px); background:rgba(5,6,10,.65); border-bottom:1px solid var(--line); z-index:10; }
+  .logo { font-size:22px; font-weight:800; letter-spacing:.5px; }
+  .logo span { background:linear-gradient(90deg,var(--acc),var(--acc2),var(--acc3)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .badge { font-size:12px; padding:6px 12px; border-radius:99px; border:1px solid var(--line); color:var(--mut); background:var(--panel); }
+  .badge b { color:#3dff8e; }
+  .badge.prov b { color:var(--acc2); }
+  .hero { text-align:center; padding:56px 20px 10px; animation:rise .8s ease both; }
+  @keyframes rise { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:none; } }
+  .hero h1 { font-size:clamp(34px,6vw,62px); font-weight:900; line-height:1.05; }
+  .hero h1 .grad { background:linear-gradient(92deg,var(--acc),var(--acc2),var(--acc3),var(--acc)); background-size:300% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:gradmove 6s linear infinite; }
+  @keyframes gradmove { to { background-position:300% 0; } }
+  .hero p { color:var(--mut); margin-top:14px; font-size:16px; }
+  main { max-width:1060px; margin:0 auto; padding:22px 18px 70px; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin:18px 0 20px; }
+  .tab { padding:11px 18px; border-radius:99px; border:1px solid var(--line); background:var(--panel); color:var(--mut); cursor:pointer; font-size:14px; font-weight:600; transition:.25s; }
+  .tab:hover { color:var(--txt); transform:translateY(-1px); }
+  .tab.on { background:linear-gradient(90deg,var(--acc),#5a3dff); color:#fff; border-color:transparent; box-shadow:0 6px 24px rgba(124,92,255,.45); }
+  .card { background:linear-gradient(180deg,var(--panel2),var(--panel)); border:1px solid var(--line); border-radius:20px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,.45); animation:rise .5s ease both; }
+  .promptbar { display:flex; gap:10px; background:#080a16; border:1px solid var(--line); border-radius:16px; padding:10px; transition:.25s; }
+  .promptbar:focus-within { border-color:var(--acc); box-shadow:0 0 0 3px rgba(124,92,255,.25), 0 0 34px rgba(124,92,255,.25); }
+  .promptbar textarea { flex:1; background:transparent; border:0; outline:0; color:var(--txt); font-size:16px; resize:none; min-height:52px; font-family:inherit; padding:8px; }
+  .genbtn { align-self:flex-end; padding:13px 26px; border:0; border-radius:12px; cursor:pointer; font-size:15px; font-weight:800; color:#fff;
+    background:linear-gradient(90deg,var(--acc),var(--acc3)); box-shadow:0 8px 26px rgba(255,62,165,.35); transition:.2s; }
+  .genbtn:hover { transform:translateY(-2px) scale(1.02); }
+  .genbtn:disabled { opacity:.55; transform:none; cursor:wait; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; margin-top:18px; }
+  label.lbl { display:block; font-size:12px; text-transform:uppercase; letter-spacing:1.2px; color:var(--mut); margin-bottom:7px; font-weight:700; }
+  select, input[type=file] { width:100%; background:#080a16; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:11px; font-size:14px; outline:0; }
+  select:focus { border-color:var(--acc); }
+  .themes { display:flex; gap:8px; flex-wrap:wrap; }
+  .chip { padding:8px 14px; border-radius:99px; border:1px solid var(--line); background:#080a16; color:var(--mut); cursor:pointer; font-size:13px; font-weight:600; transition:.2s; }
+  .chip.on { color:#fff; border-color:transparent; background:linear-gradient(90deg,var(--acc),var(--acc2)); box-shadow:0 4px 16px rgba(0,229,255,.3); }
+  .drop { border:2px dashed var(--line); border-radius:14px; padding:22px; text-align:center; color:var(--mut); cursor:pointer; transition:.2s; }
+  .drop:hover { border-color:var(--acc); color:var(--txt); }
+  .drop img { max-height:170px; border-radius:10px; margin-top:10px; }
+  .switch { display:flex; align-items:center; gap:10px; font-size:14px; color:var(--mut); cursor:pointer; }
+  .switch input { width:18px; height:18px; accent-color:var(--acc); }
+  .status { margin-top:18px; font-size:14px; color:var(--mut); min-height:22px; }
+  .status .spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--acc2); border-radius:50%; animation:sp 0.8s linear infinite; vertical-align:-2px; margin-right:8px; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  .result { margin-top:16px; text-align:center; }
+  .result video, .result img { max-width:100%; max-height:480px; border-radius:14px; border:1px solid var(--line); box-shadow:0 14px 40px rgba(0,0,0,.5); }
+  .dl { display:inline-block; margin-top:12px; padding:11px 22px; border-radius:10px; background:linear-gradient(90deg,var(--acc2),#00b8d9); color:#02131a; font-weight:800; text-decoration:none; }
+  h2.sec { margin:38px 0 14px; font-size:20px; }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
+  .gitem { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; animation:rise .4s ease both; }
+  .gitem video, .gitem img { width:100%; height:150px; object-fit:cover; display:block; background:#000; }
+  .gitem .meta { padding:10px 12px; font-size:12px; color:var(--mut); }
+  .gitem .meta b { color:var(--txt); font-size:13px; }
+  .gitem a { color:var(--acc2); text-decoration:none; font-weight:700; }
+  .note { font-size:12.5px; color:var(--mut); background:#080a16; border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-top:16px; line-height:1.55; }
+  .strip { max-width:1060px; margin:0 auto; background:linear-gradient(90deg, rgba(61,255,142,.10), rgba(0,229,255,.08)); border:1px solid #1e4634; border-radius:14px; padding:13px 18px; font-size:13.5px; line-height:1.6; color:var(--txt); }
+  .strip b.free { color:#3dff8e; }
+  .models { display:grid; grid-template-columns:repeat(auto-fill,minmax(225px,1fr)); gap:10px; }
+  .mitem { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:11px 13px; font-size:12.5px; color:var(--mut); line-height:1.5; }
+  .mitem b { color:var(--txt); font-size:13.5px; }
+  .tag { display:inline-block; font-size:10.5px; font-weight:800; letter-spacing:.6px; padding:2.5px 8px; border-radius:99px; margin-left:6px; vertical-align:1px; }
+  .tag.free { background:#0d3a22; color:#3dff8e; border:1px solid #1e6b41; }
+  .tag.key { background:#2a2107; color:#ffd23d; border:1px solid #6b551e; }
+  .tag.paid { background:#2a0f22; color:#ff7ac4; border:1px solid #6b1e4e; }
+  .hidden { display:none !important; }
+  footer { text-align:center; color:var(--mut); font-size:12.5px; padding:26px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="bgfx"></div><div class="grain"></div>
+<header>
+  <div class="logo">A4 <span>HIGGS STUDIO</span></div>
+  <div class="badge" id="engineBadge">Engine: <b>checking…</b></div>
+</header>
+
+<section class="hero">
+  <h1>Create anything.<br><span class="grad">Animate everything.</span></h1>
+  <p>Text to video, photo animation with cinematic camera moves, AI images and video stitching — one studio.</p>
+</section>
+
+<main>
+  <div class="strip" id="aiStrip">🤖 <b class="free">AI Models — Free: Pollinations</b> · Loading model catalog…</div>
+  <div class="tabs">
+    <button class="tab on" data-mode="text-to-video">🎬 Text to Video</button>
+    <button class="tab" data-mode="image-to-video">📸 Animate Photo</button>
+    <button class="tab" data-mode="text-to-image">🖼️ Text to Image</button>
+    <button class="tab" data-mode="merge">➕ Merge / Extend</button>
+  </div>
+
+  <!-- TEXT TO VIDEO -->
+  <section class="card" id="panel-text-to-video">
+    <div class="promptbar">
+      <textarea id="t2vPrompt" placeholder="Describe your video… e.g. A neon city at night, rain and flying cars"></textarea>
+      <button class="genbtn" id="t2vBtn">Generate ✦</button>
+    </div>
+    <div style="margin-top:18px"><label class="lbl">Scene Theme</label><div class="themes" id="t2vThemes"></div></div>
+    <div class="grid">
+      <div><label class="lbl">Model</label><select id="t2vModel"></select></div>
+      <div><label class="lbl">Camera Move</label><select id="t2vCamera"></select></div>
+      <div><label class="lbl">VFX</label><select id="t2vVfx"></select></div>
+      <div><label class="lbl">Duration</label><select id="t2vDur"><option>3</option><option selected>5</option><option>10</option><option>15</option><option>30</option></select></div>
+      <div><label class="lbl">Aspect Ratio</label><select id="t2vRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+    </div>
+    <div class="status" id="t2vStatus"></div>
+    <div class="result" id="t2vResult"></div>
+    <div class="note">Local engine: scenes are procedurally rendered on this server with FFmpeg (animated gradients / fractal layers + your prompt as a cinematic title). Pick the Pollinations Wan model to attempt free AI video — Pollinations lists its video models as paid (Pollen credits), so if the anonymous call fails the local engine renders instead and the real error is shown. Key models (Veo / Kling / Wan via Runware…) activate when their key is configured on the server.</div>
+  </section>
+
+  <!-- IMAGE TO VIDEO -->
+  <section class="card hidden" id="panel-image-to-video">
+    <div class="drop" id="i2vDrop">📸 Click to upload a photo — it will come alive with a camera move<input type="file" id="i2vFile" accept="image/*" class="hidden"><div id="i2vPreview"></div></div>
+    <div class="grid">
+      <div><label class="lbl">Camera Move (DOP)</label><select id="i2vCamera"></select></div>
+      <div><label class="lbl">VFX</label><select id="i2vVfx"></select></div>
+      <div><label class="lbl">Duration</label><select id="i2vDur"><option>3</option><option selected>5</option><option>10</option><option>15</option></select></div>
+      <div><label class="lbl">Aspect Ratio</label><select id="i2vRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+    </div>
+    <div style="margin-top:18px"><button class="genbtn" id="i2vBtn">Animate Photo ✦</button></div>
+    <div class="status" id="i2vStatus"></div>
+    <div class="result" id="i2vResult"></div>
+  </section>
+
+  <!-- TEXT TO IMAGE -->
+  <section class="card hidden" id="panel-text-to-image">
+    <div class="promptbar">
+      <textarea id="t2iPrompt" placeholder="Describe your image… e.g. Underwater world with glowing jellyfish"></textarea>
+      <button class="genbtn" id="t2iBtn">Generate ✦</button>
+    </div>
+    <div style="margin-top:18px"><label class="lbl">Style Theme (Local engine only)</label><div class="themes" id="t2iThemes"></div></div>
+    <div class="grid">
+      <div><label class="lbl">Model</label><select id="t2iModel"></select></div>
+      <div><label class="lbl">VFX (Local only)</label><select id="t2iVfx"></select></div>
+      <div><label class="lbl">Aspect Ratio</label><select id="t2iRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+      <div><label class="lbl">Format (Local only)</label><select id="t2iFmt"><option value="jpg">JPG</option><option value="png">PNG</option></select></div>
+      <div><label class="lbl">Seed (AI models)</label><input type="number" id="t2iSeed" placeholder="random" style="width:100%;background:#080a16;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:14px;outline:0"></div>
+    </div>
+    <div class="status" id="t2iStatus"></div>
+    <div class="result" id="t2iResult"></div>
+    <div class="note"><b style="color:#3dff8e">FREE AI:</b> Pollinations Flux / Turbo generate real AI images anonymously — no key, no signup (free while Pollinations' free tier lasts; ~1 free image at a time, JPEG, max ~768×768 area, small Pollinations logo). "Local Engine" renders a procedural art still with your prompt styled on it. Key models need their API key configured on the server.</div>
+  </section>
+
+  <!-- MERGE -->
+  <section class="card hidden" id="panel-merge">
+    <div class="drop" id="mDrop">➕ Click to add 2–4 videos — they will be stitched into ONE video, in order<input type="file" id="mFiles" accept="video/*" multiple class="hidden"><div id="mList" style="margin-top:8px"></div></div>
+    <div class="grid">
+      <div><label class="lbl">Aspect Ratio</label><select id="mRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+      <div><label class="lbl">Transitions</label><label class="switch" style="padding-top:10px"><input type="checkbox" id="mTrans"> Smooth fade between clips (xfade)</label></div>
+    </div>
+    <div style="margin-top:18px"><button class="genbtn" id="mBtn">Merge Videos ✦</button></div>
+    <div class="status" id="mStatus"></div>
+    <div class="result" id="mResult"></div>
+    <div class="note">Tip: you can also merge videos you generated in this studio — generate 2+ clips, then pick them here, or use the Gallery job IDs via the API (<code>/api/merge</code> with <code>jobIds</code>). Total length = sum of all clips.</div>
+  </section>
+
+  <h2 class="sec">🤖 AI Model Catalog</h2>
+  <div class="models" id="modelCatalog"><p style="color:var(--mut);font-size:14px">Loading models…</p></div>
+
+  <h2 class="sec">🖼️ Gallery — this session</h2>
+  <div class="gallery" id="gallery"><p style="color:var(--mut);font-size:14px">Nothing generated yet. Create your first video above.</p></div>
+</main>
+<footer>A4 Higgs Studio v1.1 · Free AI images by Pollinations (no key) · Local FFmpeg engine · Key models activate with GEMINI_API_KEY / RUNWARE_API_KEY / MUAPI_API_KEY</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const CAMERAS = [['crash-zoom-in','⚡ Crash Zoom In'],['zoom-out','Zoom Out'],['dolly-in','Dolly In'],['pan-left','Pan Left'],['pan-right','Pan Right'],['tilt-up','Tilt Up'],['tilt-down','Tilt Down'],['orbit','Orbit / Rotate'],['handheld','Handheld Shake'],['bullet-time','Bullet Time'],['fpv-fly','FPV Fly-Through'],['crane-up','Crane Up'],['static','Static']];
+const VFX = [['none','None'],['grain','Film Grain'],['vignette','Vignette'],['glitch','Glitch RGB'],['flash','Flash'],['bars','Cinematic Bars'],['neon-glow','Neon Glow']];
+const THEMES = [['neon-city','🌆 Neon City'],['ocean','🌊 Ocean'],['space','🚀 Space'],['fire','🔥 Fire'],['forest','🌲 Forest'],['abstract','🎨 Abstract'],['desert','🏜️ Desert'],['underwater','🐠 Underwater']];
+function fillSelect(el, items) { el.innerHTML = items.map(([v,l]) => `<option value="${v}">${l}</option>`).join(''); }
+fillSelect($('t2vCamera'), CAMERAS); fillSelect($('i2vCamera'), CAMERAS);
+fillSelect($('t2vVfx'), VFX); fillSelect($('i2vVfx'), VFX); fillSelect($('t2iVfx'), VFX);
+function fillThemes(el, def) { el.innerHTML = THEMES.map(([v,l]) => `<button class="chip${v===def?' on':''}" data-theme="${v}">${l}</button>`).join('');
+  el.querySelectorAll('.chip').forEach(c => c.onclick = () => { el.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); c.classList.add('on'); }); }
+fillThemes($('t2vThemes'), 'neon-city'); fillThemes($('t2iThemes'), 'neon-city');
+function themeOf(el) { const c = el.querySelector('.chip.on'); return c ? c.dataset.theme : 'neon-city'; }
+
+// Tabs
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('on')); t.classList.add('on');
+  ['text-to-video','image-to-video','text-to-image','merge'].forEach(m => $('panel-' + m).classList.toggle('hidden', m !== t.dataset.mode));
+});
+
+// Health badge
+fetch('/api/health').then(r => r.json()).then(h => {
+  const keyProv = h.provider ? ` · Key provider: ${h.providerName || 'on'}` : '';
+  $('engineBadge').innerHTML = `Free AI: <b>Pollinations ✓</b> · Local FFmpeg${keyProv} · ${h.models} models (${h.freeModels} free)`;
+  $('engineBadge').classList.add('prov');
+}).catch(() => { $('engineBadge').textContent = 'Engine: offline'; });
+
+// Model catalog + pickers
+let CATALOG = [];
+function tagFor(m) {
+  if (m.free) return '<span class="tag free">FREE</span>';
+  if (m.available) return '<span class="tag key">KEY ✓</span>';
+  if (m.key) return '<span class="tag key">KEY REQUIRED</span>';
+  return '<span class="tag paid">CREDITS</span>';
+}
+function fillModelSelect(el, type, localLabel) {
+  const items = CATALOG.filter(m => m.type === type);
+  el.innerHTML = `<option value="local">${localLabel}</option>` + items.map(m =>
+    `<option value="${m.id}">${m.name} — ${m.free ? 'FREE' : (m.available ? 'Key connected' : (m.key ? 'Key required' : 'Credits'))}</option>`).join('');
+}
+async function loadCatalog() {
+  try {
+    const d = await (await fetch('/api/models')).json();
+    CATALOG = d.models || [];
+    fillModelSelect($('t2iModel'), 'image', 'Local Engine (procedural still)');
+    fillModelSelect($('t2vModel'), 'video', 'Local Engine (procedural video)');
+    $('t2iModel').value = 'pollinations-flux'; // free AI by default
+    $('modelCatalog').innerHTML = CATALOG.map(m => `
+      <div class="mitem"><b>${m.name}</b>${tagFor(m)}<br>${m.type === 'image' ? '🖼️ Image' : '🎬 Video'} · ${m.provider}<br>${m.note}</div>`).join('');
+    $('aiStrip').innerHTML = `🤖 <b class="free">AI Models (Free: Pollinations)</b> — ${d.total} models in the catalog, <b class="free">${d.freeModels} genuinely FREE</b> (Pollinations Flux + Turbo images: no key, no signup). Free while Pollinations' free tier lasts — anonymous limit: one free image at a time, roughly <b>45 seconds apart</b> per IP (current Pollinations APIDOCS), max ~768×768px, small Pollinations logo on free images. Pollinations <b>video</b> models need Pollen credits, so AI-video attempts fall back to the local engine with the real error shown. Premium models (Veo, Kling, Flux Pro…) need their provider key — marked honestly above, never labelled free.`;
+  } catch { $('modelCatalog').innerHTML = '<p style="color:var(--mut)">Catalog failed to load.</p>'; }
+}
+loadCatalog();
+
+async function pollJob(jobId, statusEl, resultEl, isImage) {
+  statusEl.innerHTML = '<span class="spin"></span>Rendering on the server…';
+  for (let i = 0; i < 240; i++) {
+    await new Promise(r => setTimeout(r, 1500));
+    const j = await (await fetch('/api/jobs/' + jobId)).json();
+    if (j.status === 'done') {
+      statusEl.textContent = '✅ Done — ' + (j.outputMeta && j.outputMeta.width ? j.outputMeta.width + '×' + j.outputMeta.height : '') + (j.outputMeta && j.outputMeta.duration ? ' · ' + j.outputMeta.duration.toFixed(1) + 's' : '') + (j.outputSize ? ' · ' + (j.outputSize/1024).toFixed(0) + ' KB' : '')
+        + (j.engine ? ' · engine: ' + j.engine : '') + (j.providerModel ? ' · ' + j.providerModel : '')
+        + (j.providerStatus ? ' · ⚠️ ' + j.providerStatus : '') + (j.providerError ? ' · upstream: ' + j.providerError : '');
+      resultEl.innerHTML = (isImage
+        ? `<img src="${j.output}" alt="generated image">`
+        : `<video src="${j.output}" controls autoplay loop muted playsinline></video>`) +
+        `<br><a class="dl" href="${j.output}" download>⬇ Download</a>`;
+      loadGallery(); return;
+    }
+    if (j.status === 'error') { statusEl.textContent = '❌ ' + (j.error || 'Render failed'); return; }
+  }
+  statusEl.textContent = '⏳ Still rendering — check the Gallery in a bit.';
+}
+async function submit(fd, statusEl, resultEl, isImage, btn) {
+  btn.disabled = true; resultEl.innerHTML = '';
+  try {
+    const r = await (await fetch('/api/generate', { method:'POST', body: fd })).json();
+    if (!r.jobId) throw new Error(r.error || 'Failed to start');
+    await pollJob(r.jobId, statusEl, resultEl, isImage);
+  } catch (e) { statusEl.textContent = '❌ ' + e.message; }
+  btn.disabled = false;
+}
+
+// Text to Video
+$('t2vBtn').onclick = () => {
+  const model = $('t2vModel').value;
+  const fd = new FormData();
+  fd.append('prompt', $('t2vPrompt').value);
+  fd.append('theme', themeOf($('t2vThemes'))); fd.append('camera', $('t2vCamera').value);
+  fd.append('vfx', $('t2vVfx').value); fd.append('duration', $('t2vDur').value); fd.append('ratio', $('t2vRatio').value);
+  if (model && model !== 'local') { fd.append('mode', 'ai-video'); fd.append('modelId', model); }
+  else fd.append('mode', 'text-to-video');
+  submit(fd, $('t2vStatus'), $('t2vResult'), false, $('t2vBtn'));
+};
+// Image to Video
+let i2vImg = null;
+$('i2vDrop').onclick = () => $('i2vFile').click();
+$('i2vFile').onchange = () => { i2vImg = $('i2vFile').files[0];
+  if (i2vImg) $('i2vPreview').innerHTML = `<img src="${URL.createObjectURL(i2vImg)}" alt="upload"><div>${i2vImg.name}</div>`; };
+$('i2vBtn').onclick = () => {
+  if (!i2vImg) { $('i2vStatus').textContent = '⚠️ Pehle ek photo upload karo (upload a photo first).'; return; }
+  const fd = new FormData();
+  fd.append('mode', 'image-to-video'); fd.append('image', i2vImg);
+  fd.append('camera', $('i2vCamera').value); fd.append('vfx', $('i2vVfx').value);
+  fd.append('duration', $('i2vDur').value); fd.append('ratio', $('i2vRatio').value);
+  submit(fd, $('i2vStatus'), $('i2vResult'), false, $('i2vBtn'));
+};
+// Text to Image
+$('t2iBtn').onclick = async () => {
+  const model = $('t2iModel').value;
+  if (model && model !== 'local') {
+    // AI model path (JSON): Pollinations free, or a key model (server explains if key missing)
+    $('t2iBtn').disabled = true; $('t2iResult').innerHTML = '';
+    $('t2iStatus').innerHTML = '<span class="spin"></span>Generating with AI model… (free Pollinations can take a while)';
+    try {
+      const r = await (await fetch('/api/provider/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'ai-image', modelId: model, prompt: $('t2iPrompt').value, ratio: $('t2iRatio').value, seed: $('t2iSeed').value || undefined }) })).json();
+      if (!r.jobId) throw new Error(r.error || 'Failed to start');
+      await pollJob(r.jobId, $('t2iStatus'), $('t2iResult'), true);
+    } catch (e) { $('t2iStatus').textContent = '❌ ' + e.message; }
+    $('t2iBtn').disabled = false; return;
+  }
+  const fd = new FormData();
+  fd.append('mode', 'text-to-image'); fd.append('prompt', $('t2iPrompt').value);
+  fd.append('theme', themeOf($('t2iThemes'))); fd.append('vfx', $('t2iVfx').value);
+  fd.append('ratio', $('t2iRatio').value); fd.append('imageFormat', $('t2iFmt').value);
+  submit(fd, $('t2iStatus'), $('t2iResult'), true, $('t2iBtn'));
+};
+// Merge
+let mVids = [];
+$('mDrop').onclick = e => { if (e.target.id !== 'mFiles') $('mFiles').click(); };
+$('mFiles').onchange = () => { mVids = [...$('mFiles').files].slice(0, 4);
+  $('mList').innerHTML = mVids.map((f, i) => `<div>Video ${i+1}: ${f.name} (${(f.size/1048576).toFixed(1)} MB)</div>`).join(''); };
+$('mBtn').onclick = async () => {
+  if (mVids.length < 2) { $('mStatus').textContent = '⚠️ Kam se kam 2 videos select karo (pick at least 2 videos).'; return; }
+  $('mBtn').disabled = true; $('mResult').innerHTML = '';
+  const fd = new FormData();
+  mVids.forEach(f => fd.append('videos', f));
+  fd.append('ratio', $('mRatio').value); fd.append('transitions', $('mTrans').checked ? 'true' : 'false');
+  try {
+    const r = await (await fetch('/api/merge', { method:'POST', body: fd })).json();
+    if (!r.jobId) throw new Error(r.error || 'Failed to start');
+    await pollJob(r.jobId, $('mStatus'), $('mResult'), false);
+  } catch (e) { $('mStatus').textContent = '❌ ' + e.message; }
+  $('mBtn').disabled = false;
+};
+// Gallery
+async function loadGallery() {
+  try {
+    const { jobs } = await (await fetch('/api/jobs')).json();
+    const done = jobs.filter(j => j.status === 'done');
+    if (!done.length) return;
+    $('gallery').innerHTML = done.map(j => `
+      <div class="gitem">
+        ${(j.mode === 'text-to-image' || j.mode === 'ai-image') ? `<img src="${j.output}" alt="">` : `<video src="${j.output}" poster="${j.thumb || ''}" muted loop onmouseover="this.play()" onmouseout="this.pause()"></video>`}
+        <div class="meta"><b>${j.mode}</b>${j.engine ? ' · ' + j.engine : ''}${j.theme ? ' · ' + j.theme : ''}${j.camera ? ' · ' + j.camera : ''}<br>
+        ${j.prompt ? j.prompt.slice(0, 60) : (j.clipCount ? j.clipCount + ' clips merged' : '')}<br>
+        <a href="${j.output}" download>⬇ Download</a> · job ${j.id}</div>
+      </div>`).join('');
+  } catch {}
+}
+loadGallery();
+</script>
+</body>
+</html>
