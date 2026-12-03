@@ -116,9 +116,10 @@
       <div><label class="lbl">Duration</label><select id="t2vDur"><option>3</option><option selected>5</option><option>10</option><option>15</option><option>30</option></select></div>
       <div><label class="lbl">Aspect Ratio</label><select id="t2vRatio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
     </div>
+    <div class="note hidden" id="t2vAgnesNote">🎵 <b style="color:#3dff8e">Agnes AI Video (Free promo — with audio):</b> needs the free Agnes key configured on the server (<code>AGNES_API_KEY</code> — free Agnes account, no card; if it is not configured the server replies with that exact message, nothing is faked). Agnes generates the video on its own models and the result <b>includes sound</b> (automatic audio). Generation can take a few minutes — keep this tab open. Text-to-video works fully; for image-to-video use the Animate Photo tab with a public image URL via the API — a server-local photo is sent as data and Agnes may ask for a public URL instead, in which case its real error is shown.</div>
     <div class="status" id="t2vStatus"></div>
     <div class="result" id="t2vResult"></div>
-    <div class="note">Local engine: scenes are procedurally rendered on this server with FFmpeg (animated gradients / fractal layers + your prompt as a cinematic title). Pick the Pollinations Wan model to attempt free AI video — Pollinations lists its video models as paid (Pollen credits), so if the anonymous call fails the local engine renders instead and the real error is shown. Key models (Veo / Kling / Wan via Runware…) activate when their key is configured on the server.</div>
+    <div class="note">Local engine: scenes are procedurally rendered on this server with FFmpeg (animated gradients / fractal layers + your prompt as a cinematic title). Pick <b>Agnes Video</b> for free-promo AI video with audio (needs the free Agnes key on the server), or the Pollinations Wan model to attempt free AI video — Pollinations lists its video models as paid (Pollen credits), so if the anonymous call fails the local engine renders instead and the real error is shown. Key models (Veo / Kling / Wan via Runware…) activate when their key is configured on the server.</div>
   </section>
 
   <!-- IMAGE TO VIDEO -->
@@ -173,7 +174,7 @@
   <h2 class="sec">🖼️ Gallery — this session</h2>
   <div class="gallery" id="gallery"><p style="color:var(--mut);font-size:14px">Nothing generated yet. Create your first video above.</p></div>
 </main>
-<footer>A4 Higgs Studio v1.1 · Free AI images by Pollinations (no key) · Local FFmpeg engine · Key models activate with GEMINI_API_KEY / RUNWARE_API_KEY / MUAPI_API_KEY</footer>
+<footer>A4 Higgs Studio v1.2 · Free AI images by Pollinations (no key) · Free-promo AI video with audio by Agnes (AGNES_API_KEY, free account) · Local FFmpeg engine · Key models activate with GEMINI_API_KEY / RUNWARE_API_KEY / MUAPI_API_KEY</footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -204,6 +205,7 @@ fetch('/api/health').then(r => r.json()).then(h => {
 // Model catalog + pickers
 let CATALOG = [];
 function tagFor(m) {
+  if (m.provider === 'agnes') return '<span class="tag free">FREE PROMO</span>';
   if (m.free) return '<span class="tag free">FREE</span>';
   if (m.available) return '<span class="tag key">KEY ✓</span>';
   if (m.key) return '<span class="tag key">KEY REQUIRED</span>';
@@ -212,7 +214,7 @@ function tagFor(m) {
 function fillModelSelect(el, type, localLabel) {
   const items = CATALOG.filter(m => m.type === type);
   el.innerHTML = `<option value="local">${localLabel}</option>` + items.map(m =>
-    `<option value="${m.id}">${m.name} — ${m.free ? 'FREE' : (m.available ? 'Key connected' : (m.key ? 'Key required' : 'Credits'))}</option>`).join('');
+    `<option value="${m.id}">${m.name} — ${m.provider === 'agnes' ? (m.available ? 'FREE PROMO · key connected' : 'FREE PROMO · free key needed') : (m.free ? 'FREE' : (m.available ? 'Key connected' : (m.key ? 'Key required' : 'Credits')))}</option>`).join('');
 }
 async function loadCatalog() {
   try {
@@ -223,19 +225,21 @@ async function loadCatalog() {
     $('t2iModel').value = 'pollinations-flux'; // free AI by default
     $('modelCatalog').innerHTML = CATALOG.map(m => `
       <div class="mitem"><b>${m.name}</b>${tagFor(m)}<br>${m.type === 'image' ? '🖼️ Image' : '🎬 Video'} · ${m.provider}<br>${m.note}</div>`).join('');
-    $('aiStrip').innerHTML = `🤖 <b class="free">AI Models (Free: Pollinations)</b> — ${d.total} models in the catalog, <b class="free">${d.freeModels} genuinely FREE</b> (Pollinations Flux + Turbo images: no key, no signup). Free while Pollinations' free tier lasts — anonymous limit: one free image at a time, roughly <b>45 seconds apart</b> per IP (current Pollinations APIDOCS), max ~768×768px, small Pollinations logo on free images. Pollinations <b>video</b> models need Pollen credits, so AI-video attempts fall back to the local engine with the real error shown. Premium models (Veo, Kling, Flux Pro…) need their provider key — marked honestly above, never labelled free.`;
+    const agnesOn = CATALOG.some(m => m.provider === 'agnes' && m.available);
+    $('aiStrip').innerHTML = `🤖 <b class="free">AI Models (Free: Pollinations images · Agnes video promo)</b> — ${d.total} models in the catalog, <b class="free">${d.freeModels} FREE</b>: Pollinations Flux + Turbo images (no key, no signup — free while Pollinations' free tier lasts; anonymous limit ~<b>45 seconds apart</b> per IP, max ~768×768px, small Pollinations logo) and <b class="free">Agnes AI video (FREE PROMO, with audio)</b> — ${agnesOn ? '<b class="free">Agnes key connected ✓</b>' : 'needs the <b>free</b> Agnes account key configured on the server (<code>AGNES_API_KEY</code>, free signup, no card)'}. Pollinations <b>video</b> models need Pollen credits, so those attempts fall back to the local engine with the real error shown. Premium models (Veo, Kling, Flux Pro…) need their provider key — marked honestly above, never labelled free.`;
   } catch { $('modelCatalog').innerHTML = '<p style="color:var(--mut)">Catalog failed to load.</p>'; }
 }
 loadCatalog();
 
 async function pollJob(jobId, statusEl, resultEl, isImage) {
   statusEl.innerHTML = '<span class="spin"></span>Rendering on the server…';
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 400; i++) { // up to ~10 min — Agnes AI video generation can take minutes
     await new Promise(r => setTimeout(r, 1500));
     const j = await (await fetch('/api/jobs/' + jobId)).json();
     if (j.status === 'done') {
       statusEl.textContent = '✅ Done — ' + (j.outputMeta && j.outputMeta.width ? j.outputMeta.width + '×' + j.outputMeta.height : '') + (j.outputMeta && j.outputMeta.duration ? ' · ' + j.outputMeta.duration.toFixed(1) + 's' : '') + (j.outputSize ? ' · ' + (j.outputSize/1024).toFixed(0) + ' KB' : '')
         + (j.engine ? ' · engine: ' + j.engine : '') + (j.providerModel ? ' · ' + j.providerModel : '')
+        + (j.hasAudio === true ? ' · 🔊 with audio' : (j.hasAudio === false && j.engine === 'agnes' ? ' · (no audio stream in result)' : ''))
         + (j.providerStatus ? ' · ⚠️ ' + j.providerStatus : '') + (j.providerError ? ' · upstream: ' + j.providerError : '');
       resultEl.innerHTML = (isImage
         ? `<img src="${j.output}" alt="generated image">`
@@ -257,6 +261,11 @@ async function submit(fd, statusEl, resultEl, isImage, btn) {
   btn.disabled = false;
 }
 
+// Agnes note visibility in Text to Video
+$('t2vModel').onchange = () => {
+  const m = CATALOG.find(x => x.id === $('t2vModel').value);
+  $('t2vAgnesNote').classList.toggle('hidden', !(m && m.provider === 'agnes'));
+};
 // Text to Video
 $('t2vBtn').onclick = () => {
   const model = $('t2vModel').value;

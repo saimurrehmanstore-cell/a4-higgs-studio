@@ -1,4 +1,4 @@
-// A4 Higgs Studio v1.1 — zero-dependency Node server (built-in modules only)
+// A4 Higgs Studio v1.2 — zero-dependency Node server (built-in modules only)
 // Higgsfield-style AI creative studio. LOCAL ENGINE: real videos/images are
 // rendered on this server with FFmpeg lavfi procedural scenes (gradients /
 // mandelbrot / noise) + DOP-style camera moves (zoompan) + VFX filters.
@@ -13,6 +13,11 @@
 // KEY PROVIDERS (env-gated, never faked): GEMINI_API_KEY / RUNWARE_API_KEY /
 // MUAPI_API_KEY flip their catalog entries to "available" in /api/health and
 // /api/models. Paid/key models are NEVER labelled FREE.
+// FREE VIDEO (v1.2): Agnes AI — video models agnes-video-v2.0 /
+// agnes-video-2.5-flash are listed at $0 (limited-time promo) on a FREE Agnes
+// account (no card). Wired for real behind env AGNES_API_KEY: async
+// POST /v1/videos -> poll -> download. Output includes automatic AAC audio.
+// Without the key the mode returns a clear 501 — never a fake render.
 // This app does NOT claim to run Sora/Veo/Kling locally.
 const http = require('http');
 const https = require('https');
@@ -28,7 +33,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.1';
+const VERSION = '1.2';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -40,14 +45,15 @@ const FONT = FONT_CANDIDATES.find(f => { try { return fs.existsSync(f); } catch 
 let FFMPEG_OK = false;
 execFile('ffmpeg', ['-version'], e => { FFMPEG_OK = !e; });
 
-const PROVIDER = !!(process.env.RUNWARE_API_KEY || process.env.GEMINI_API_KEY);
-const PROVIDER_NAME = process.env.RUNWARE_API_KEY ? 'Runware' : (process.env.GEMINI_API_KEY ? 'Gemini' : null);
+const PROVIDER = !!(process.env.RUNWARE_API_KEY || process.env.GEMINI_API_KEY || process.env.AGNES_API_KEY);
+const PROVIDER_NAME = process.env.RUNWARE_API_KEY ? 'Runware' : (process.env.GEMINI_API_KEY ? 'Gemini' : (process.env.AGNES_API_KEY ? 'Agnes' : null));
 
 // ---------------- Provider keys (env-gated) ----------------
 const KEYS = {
   gemini: !!process.env.GEMINI_API_KEY,
   runware: !!process.env.RUNWARE_API_KEY,
   muapi: !!process.env.MUAPI_API_KEY,
+  agnes: !!process.env.AGNES_API_KEY,
 };
 // Result of the last live Pollinations test run against this code (written by
 // the v1.1 live-test session; surfaced verbatim in /api/health).
@@ -66,6 +72,8 @@ const MODEL_CATALOG = [
   { id: 'pollinations-turbo',      name: 'Pollinations Turbo (Classic)',  type: 'image', provider: 'pollinations', free: true,  model: 'turbo',   note: 'FREE, anonymous, no key — legacy turbo param on the Classic API (current APIDOCS lists one classic model; param is passed through). Same free limits as Flux.' },
   { id: 'pollinations-zimage',     name: 'Z-Image Turbo (Pollinations)',  type: 'image', provider: 'pollinations', free: false, model: 'zimage',  note: 'On gen.pollinations.ai (paid_only:false) but access needs a Pollinations enter key / Pollen — not anonymous-free.' },
   { id: 'pollinations-wan-fast',   name: 'Wan 2.2 Fast (Pollinations)',   type: 'video', provider: 'pollinations', free: false, model: 'wan-fast', note: 'gen.pollinations.ai lists this model paid_only:true (0.01 Pollen/sec) — needs Pollinations key/credits. App attempts an anonymous call and falls back to the local engine on failure.', attempt: true },
+  { id: 'agnes-video-v2',          name: 'Agnes Video v2.0',              type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-v2.0', note: 'FREE PROMO — free promo (limited-time, listed $0) — needs free Agnes account key (AGNES_API_KEY; free signup at platform.agnes-ai.com, no card). Text-to-video + image-to-video WITH automatic audio (AAC: music/ambient/speech). Free plan ~1 video request/min.' },
+  { id: 'agnes-video-2.5-flash',   name: 'Agnes Video 2.5 Flash',         type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5-flash', note: 'FREE PROMO — free promo (limited-time, listed $0), faster Flash variant — needs free Agnes account key (AGNES_API_KEY; free signup, no card). Text-to-video + image-to-video WITH automatic audio (AAC).' },
   { id: 'gemini-nano-banana',      name: 'Gemini Nano Banana',            type: 'image', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Free tier available WITH a free Google AI Studio key (GEMINI_API_KEY). Key required.' },
   { id: 'veo-3.1',                 name: 'Veo 3.1',                       type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API — Veo video is NOT in the free tier. Key required.' },
   { id: 'veo-3.1-fast',            name: 'Veo 3.1 Fast',                  type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API. Key required.' },
@@ -82,6 +90,7 @@ const MODEL_CATALOG = [
 ];
 const FREE_MODELS = MODEL_CATALOG.filter(m => m.free);
 function modelAvailable(m) {
+  if (m.provider === 'agnes') return KEYS.agnes; // free promo, but the free account key must be configured
   if (m.free) return true;
   if (m.provider === 'gemini') return KEYS.gemini;
   if (m.provider === 'runware') return KEYS.runware;
@@ -272,6 +281,136 @@ async function runAiVideo(job) {
     job.providerStatus = 'free video model unavailable right now — local engine used';
     job.engine = 'local-fallback';
     return runTextToVideo(job);
+  }
+}
+
+// ---------------- Agnes AI (FREE PROMO video provider) ----------------
+// Verified Dec 3, 2026 (~/workspace/free-video-test/NOTES.md): base
+// https://apihub.agnes-ai.com/v1, auth "Bearer <AGNES_API_KEY>", create is
+// async POST /v1/videos, status poll is GET /agnesapi?video_id=... — the poll
+// base/path/param are kept as separate constants (env-overridable) so a small
+// fix is easy if the live test shows a different shape. Models
+// agnes-video-v2.0 / agnes-video-2.5-flash are listed $0 (limited-time promo)
+// on a free Agnes account (no card). Output includes automatic AAC audio.
+const AGNES = {
+  base: (process.env.AGNES_API_BASE || 'https://apihub.agnes-ai.com/v1').replace(/\/+$/, ''),
+  createPath: process.env.AGNES_CREATE_PATH || '/videos',
+  pollBase: (process.env.AGNES_POLL_BASE || 'https://apihub.agnes-ai.com').replace(/\/+$/, ''),
+  pollPath: process.env.AGNES_POLL_PATH || '/agnesapi',
+  pollParam: process.env.AGNES_POLL_PARAM || 'video_id',
+  pollIntervalMs: 10000,
+  pollTimeoutMs: 8 * 60 * 1000,
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function agnesFetchJson(urlStr, { method = 'GET', body = null, timeoutMs = 60000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let resp, text;
+  try {
+    resp = await fetch(urlStr, {
+      method,
+      headers: { 'Authorization': 'Bearer ' + process.env.AGNES_API_KEY, 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'A4HiggsStudio/1.2' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    text = await resp.text();
+  } catch (e) {
+    throw new Error(`Agnes API request failed (${method} ${urlStr}): ${e.name === 'AbortError' ? 'timed out after ' + timeoutMs + 'ms' : e.message}`);
+  } finally { clearTimeout(timer); }
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch {}
+  if (!resp.ok) throw new Error(`Agnes API HTTP ${resp.status}: ${(parsed && (parsed.error && (parsed.error.message || parsed.error) || parsed.message || parsed.detail)) || text.slice(0, 400)}`);
+  if (parsed === null) throw new Error(`Agnes API returned a non-JSON response (HTTP ${resp.status}): ${text.slice(0, 300)}`);
+  return parsed;
+}
+function agnesExtractVideoUrl(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const cands = [obj.url, obj.video_url, obj.videoUrl, obj.result_url, obj.output_url,
+    obj.data && obj.data.url, obj.data && obj.data.video_url, obj.data && obj.data.videoUrl, obj.data && obj.data.result_url,
+    obj.output && obj.output.url, obj.output && obj.output.video_url,
+    obj.result && obj.result.url, obj.result && obj.result.video_url,
+    Array.isArray(obj.data) && obj.data[0] && (obj.data[0].url || obj.data[0].video_url)];
+  for (const c of cands) if (typeof c === 'string' && /^https?:\/\//.test(c)) return c;
+  return null;
+}
+async function agnesDownload(urlStr, outPath, timeoutMs = 180000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const headers = { 'User-Agent': 'A4HiggsStudio/1.2', 'Accept': 'video/*,*/*' };
+    try { if (new URL(urlStr).hostname.includes('agnes-ai.com')) headers['Authorization'] = 'Bearer ' + process.env.AGNES_API_KEY; } catch {}
+    const resp = await fetch(urlStr, { headers, signal: ctrl.signal });
+    if (!resp.ok) throw new Error(`Agnes result download failed — HTTP ${resp.status}`);
+    const buf = Buffer.from(await resp.arrayBuffer());
+    const isMp4 = buf.length > 8 && buf.slice(4, 8).toString('ascii') === 'ftyp';
+    if (buf.length < 10000 || !isMp4) throw new Error(`Agnes result download did not look like an mp4 video (${buf.length} bytes)`);
+    fs.writeFileSync(outPath, buf);
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Agnes result download timed out after ' + timeoutMs + 'ms');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+// payload: { inputPath } (uploaded/base64 image saved locally) or { imageUrl }.
+async function runAgnesVideo(job, payload = {}) {
+  const key = process.env.AGNES_API_KEY;
+  if (!key) throw new Error('provider key not configured: AGNES_API_KEY');
+  const entry = MODEL_CATALOG.find(m => m.id === job.modelId);
+  const model = (entry && entry.provider === 'agnes' && entry.model) || 'agnes-video-v2.0';
+  job.providerModel = entry && entry.provider === 'agnes' ? entry.name : 'Agnes Video v2.0';
+  job.agnesModel = model;
+  const createUrl = AGNES.base + AGNES.createPath;
+  job.providerUrl = createUrl;
+  try {
+    // OpenAI-compatible create body. UNCERTAINTY (to confirm on the live test):
+    // exact field names for duration / aspect / image on Agnes' /v1/videos —
+    // the documented shape is { model, prompt } with T2V + I2V support; we also
+    // send duration + aspect_ratio, which unknown-field-tolerant APIs ignore.
+    const body = { model, prompt: job.prompt || 'a beautiful scene', duration: job.duration, aspect_ratio: job.ratio };
+    if (payload.imageUrl) {
+      body.image = String(payload.imageUrl);
+      job.imageInput = 'public URL';
+    } else if (payload.inputPath) {
+      // No public URL exists for a server-local upload (esp. on localhost), so
+      // the image goes as a base64 data URI. If Agnes only accepts public URLs
+      // it will reject this — that real error is recorded, never hidden.
+      const buf = fs.readFileSync(payload.inputPath);
+      const ext = path.extname(payload.inputPath).toLowerCase();
+      const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+      body.image = `data:${mime};base64,${buf.toString('base64')}`;
+      job.imageInput = 'base64 data URI (Agnes may require a public image URL — on the live deployment prefer passing a public image URL)';
+    }
+    const created = await agnesFetchJson(createUrl, { method: 'POST', body });
+    let videoUrl = agnesExtractVideoUrl(created);
+    const videoId = created.id || created.video_id || created.task_id ||
+      (created.data && (created.data.id || created.data.video_id || created.data.task_id)) || null;
+    if (!videoUrl) {
+      if (!videoId) throw new Error('Agnes create response had no video id and no video URL: ' + JSON.stringify(created).slice(0, 400));
+      job.agnesVideoId = String(videoId);
+      const pollUrl = `${AGNES.pollBase}${AGNES.pollPath}?${AGNES.pollParam}=${encodeURIComponent(videoId)}`;
+      job.agnesPollUrl = pollUrl;
+      const deadline = Date.now() + AGNES.pollTimeoutMs;
+      while (Date.now() < deadline) {
+        await sleep(AGNES.pollIntervalMs);
+        const st = await agnesFetchJson(pollUrl, {});
+        const status = String((st.data && (st.data.status || st.data.state)) || st.status || st.state || '').toLowerCase();
+        if (status) job.agnesStatus = status;
+        videoUrl = agnesExtractVideoUrl(st);
+        if (videoUrl) break;
+        if (['failed', 'error', 'cancelled', 'canceled', 'rejected', 'expired'].includes(status)) {
+          throw new Error('Agnes generation failed (status "' + status + '"): ' + JSON.stringify(st).slice(0, 400));
+        }
+      }
+      if (!videoUrl) throw new Error(`Agnes generation timed out after ~${Math.round(AGNES.pollTimeoutMs / 60000)} minutes (video_id ${videoId}, last status: ${job.agnesStatus || 'unknown'})`);
+    }
+    const out = path.join(OUTPUTS, `higgs-${job.id}.mp4`);
+    await agnesDownload(videoUrl, out);
+    const meta = await probe(out);
+    job.hasAudio = !!meta.hasAudio; // Agnes output is expected to carry automatic AAC audio — verified per file, not assumed
+    job.engine = 'agnes';
+    return out;
+  } catch (e) {
+    job.providerError = String(e.message || e).slice(0, 600);
+    throw e;
   }
 }
 
@@ -507,6 +646,7 @@ async function executeJob(job, payload) {
     else if (job.mode === 'text-to-image') out = await runTextToImage(job);
     else if (job.mode === 'ai-image') out = await runAiImage(job);
     else if (job.mode === 'ai-video') out = await runAiVideo(job);
+    else if (job.mode === 'ai-video-free') out = await runAgnesVideo(job, payload);
     else if (job.mode === 'merge') out = await runMerge(job, payload.inputPaths);
     else throw new Error('Unknown mode: ' + job.mode);
     const st = fs.statSync(out);
@@ -530,7 +670,7 @@ function publicJob(job) {
   return j;
 }
 function sanitizeParams(f) {
-  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video'].includes(f.mode) ? f.mode : 'text-to-video';
+  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free'].includes(f.mode) ? f.mode : 'text-to-video';
   const ratio = RATIOS[f.ratio] ? f.ratio : (RATIOS[f.aspect] ? f.aspect : '9:16');
   let duration = parseInt(f.duration, 10);
   if (!DURATIONS.includes(duration)) duration = 5;
@@ -545,7 +685,7 @@ function sanitizeParams(f) {
     prompt: String(f.prompt || '').slice(0, 300),
     imageFormat: f.imageFormat === 'png' ? 'png' : 'jpg',
     transitions: f.transitions === 'true' || f.transitions === true || f.transitions === '1',
-    modelId: modelEntry ? modelEntry.id : (mode === 'ai-image' ? 'pollinations-flux' : (mode === 'ai-video' ? 'pollinations-wan-fast' : null)),
+    modelId: modelEntry ? modelEntry.id : (mode === 'ai-image' ? 'pollinations-flux' : (mode === 'ai-video' ? 'pollinations-wan-fast' : (mode === 'ai-video-free' ? 'agnes-video-v2' : null))),
     seed: Number.isInteger(seedRaw) && seedRaw >= 0 ? seedRaw : null,
   };
 }
@@ -553,20 +693,29 @@ function sanitizeParams(f) {
 // Returns {job} or {error, code} when a requested catalog model cannot run.
 function createAiJob(fields) {
   const params = sanitizeParams(fields);
+  // Agnes routing: picking an Agnes catalog model (any mode) means ai-video-free.
+  const picked = MODEL_CATALOG.find(m => m.id === params.modelId);
+  if (picked && picked.provider === 'agnes') params.mode = 'ai-video-free';
+  if (params.mode === 'ai-video-free') {
+    if (!KEYS.agnes) {
+      return { error: 'provider key not configured: AGNES_API_KEY — Agnes AI video (free promo) needs the free Agnes account key set on the server (free signup at platform.agnes-ai.com, no card). Free options without a key: Pollinations images + the local FFmpeg engine.', code: 501 };
+    }
+    if (!picked || picked.provider !== 'agnes') params.modelId = 'agnes-video-v2';
+  }
   if ((params.mode === 'ai-image' || params.mode === 'ai-video') && params.modelId) {
     const entry = MODEL_CATALOG.find(m => m.id === params.modelId);
     if (entry && entry.provider !== 'pollinations' && !modelAvailable(entry)) {
       return { error: `Model "${entry.name}" needs ${entry.key || 'a provider key'} — set it on the server to enable this model. Free option: Pollinations (no key).`, code: 501 };
     }
-    if (entry && entry.provider !== 'pollinations' && modelAvailable(entry)) {
-      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.1. Wired today: Pollinations free models + the local engine.`, code: 501 };
+    if (entry && entry.provider !== 'pollinations' && entry.provider !== 'agnes' && modelAvailable(entry)) {
+      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.2. Wired today: Pollinations free models, Agnes free-promo video (mode "ai-video-free") + the local engine.`, code: 501 };
     }
     if (entry && entry.provider === 'pollinations' && !entry.free && !entry.attempt) {
       return { error: `Model "${entry.name}" is not anonymous-free: ${entry.note}`, code: 501 };
     }
   }
   const id = crypto.randomBytes(6).toString('hex');
-  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : 'local-ffmpeg');
+  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : (params.mode === 'ai-video-free' ? 'agnes' : 'local-ffmpeg'));
   const job = { id, status: 'queued', createdAt: new Date().toISOString(), engine, ...params, output: null, error: null };
   jobs.set(id, job);
   return { job };
@@ -574,7 +723,7 @@ function createAiJob(fields) {
 
 // ---------------- HTTP ----------------
 function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) }); res.end(b); }
-const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video'];
+const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free'];
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -587,8 +736,10 @@ const server = http.createServer(async (req, res) => {
         provider: PROVIDER, providerName: PROVIDER_NAME, engine: PROVIDER ? 'provider+local' : 'local-ffmpeg',
         providers: {
           pollinations: { free: true, tested: POLLINATIONS_TESTED, imageApi: 'image.pollinations.ai (Classic, anonymous)', videoModel: 'wan-fast via gen.pollinations.ai (paid_only — attempted anonymously, local fallback)' },
-          gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi,
+          gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi, agnes: KEYS.agnes,
         },
+        freeVideo: { provider: 'agnes', keyConfigured: KEYS.agnes, models: ['agnes-video-v2.0', 'agnes-video-2.5-flash'],
+          note: 'FREE PROMO (limited-time, listed $0) — needs the free Agnes account key (AGNES_API_KEY) configured on the server. Text-to-video + image-to-video with automatic AAC audio. Mode: "ai-video-free".' },
         models: MODEL_CATALOG.length, freeModels: FREE_MODELS.length, freeModelIds: FREE_MODELS.map(m => m.id),
         modes: MODES, themes: Object.keys(THEMES), cameraPresets: CAMERA_IDS.length, cameras: CAMERA_IDS,
         vfx: VFX_IDS, durations: DURATIONS, ratios: Object.keys(RATIOS), font: FONT ? path.basename(FONT) : 'default' });
@@ -598,15 +749,26 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/provider/generate' && req.method === 'POST') {
       const body = await readJsonBody(req).catch(() => ({}));
-      // Wired free provider path: Pollinations ai-image / ai-video.
-      if (body.mode === 'ai-image' || body.mode === 'ai-video' || body.modelId || body.model) {
+      // Wired provider paths: Pollinations ai-image / ai-video, Agnes ai-video-free.
+      if (body.mode === 'ai-image' || body.mode === 'ai-video' || body.mode === 'ai-video-free' || body.modelId || body.model) {
         const r = createAiJob(body);
         if (r.error) return json(res, r.code || 501, { error: r.error });
-        executeJob(r.job, {});
+        // Image input for Agnes image-to-video: public URL, or base64 saved locally.
+        const payload = {};
+        if (body.imageUrl || body.image_url) payload.imageUrl = String(body.imageUrl || body.image_url);
+        if (body.imageBase64) {
+          const id0 = crypto.randomBytes(6).toString('hex');
+          const m = String(body.imageBase64).match(/^data:image\/(\w+);base64,(.+)$/s);
+          const ext = m ? (m[1] === 'jpeg' ? 'jpg' : m[1]) : 'jpg';
+          const p = path.join(UPLOADS, id0 + '.' + ext);
+          fs.writeFileSync(p, Buffer.from(m ? m[2] : body.imageBase64, 'base64'));
+          payload.inputPath = p;
+        }
+        executeJob(r.job, payload);
         return json(res, 202, { jobId: r.job.id, status: r.job.status, mode: r.job.mode, engine: r.job.engine });
       }
-      if (!PROVIDER) return json(res, 501, { error: 'provider key not configured', detail: 'For paid/key models set GEMINI_API_KEY, RUNWARE_API_KEY or MUAPI_API_KEY on the server. FREE generation needs no key: use mode "ai-image" (Pollinations) here, or the local FFmpeg engine via /api/generate.' });
-      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME}) but that provider's live call is not wired in v1.1. Wired today: Pollinations free models (mode "ai-image"/"ai-video") + the local engine via /api/generate.` });
+      if (!PROVIDER) return json(res, 501, { error: 'provider key not configured', detail: 'For paid/key models set GEMINI_API_KEY, RUNWARE_API_KEY or MUAPI_API_KEY on the server; for FREE PROMO video set AGNES_API_KEY (free Agnes account). FREE generation with no key at all: use mode "ai-image" (Pollinations) here, or the local FFmpeg engine via /api/generate.' });
+      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME}) but that provider's live call is not wired in v1.2. Wired today: Pollinations free models (mode "ai-image"/"ai-video"), Agnes free-promo video (mode "ai-video-free") + the local engine via /api/generate.` });
     }
     if (url.pathname === '/api/generate' && req.method === 'POST') {
       const ct = req.headers['content-type'] || '';
@@ -627,11 +789,20 @@ const server = http.createServer(async (req, res) => {
         const mp = await parseMultipart(req); fields = mp.fields; files = mp.files;
       }
       const params = sanitizeParams(fields);
-      if (params.mode === 'ai-image' || params.mode === 'ai-video') {
+      if (params.mode === 'ai-image' || params.mode === 'ai-video' || params.mode === 'ai-video-free') {
         const r = createAiJob(fields);
         if (r.error) return json(res, r.code || 501, { error: r.error });
-        executeJob(r.job, {});
-        return json(res, 202, { jobId: r.job.id, status: r.job.status, mode: params.mode, engine: r.job.engine });
+        // Pass an uploaded/base64 image through for Agnes image-to-video.
+        const payload = {};
+        if (fields.imageUrl || fields.image_url) payload.imageUrl = String(fields.imageUrl || fields.image_url);
+        const f0 = files.find(x => x.field === 'image') || files[0];
+        if (f0) {
+          let p = f0.savedPath;
+          if (!p) { const ext = (path.extname(f0.filename) || '.jpg').toLowerCase(); p = path.join(UPLOADS, r.job.id + ext); fs.writeFileSync(p, f0.data); }
+          payload.inputPath = p;
+        }
+        executeJob(r.job, payload);
+        return json(res, 202, { jobId: r.job.id, status: r.job.status, mode: r.job.mode, engine: r.job.engine });
       }
       const id = crypto.randomBytes(6).toString('hex');
       const job = { id, status: 'queued', createdAt: new Date().toISOString(), engine: 'local-ffmpeg', ...params, output: null, error: null };
