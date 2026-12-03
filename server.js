@@ -82,7 +82,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.6.1';
+const VERSION = '1.7';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -126,8 +126,11 @@ const MODEL_CATALOG = [
   { id: 'agnes-video-2.5',         name: 'Agnes Video 2.5',               type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY; free signup, no card). Same 2.5 protocol as Flash; app sends size 720P. Text-to-video + image-to-video (public image URL) WITH automatic audio (AAC). Clips 4–12 seconds.' },
   { id: 'agnes-video-v2',          name: 'Agnes Video v2.0',              type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-v2.0', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY). NOTE: temporarily unavailable on Agnes (tested Dec 3, 2026 — upstream returned "Model agnes-video-v2.0 is temporarily unavailable") — use Flash instead.' },
   { id: 'hf-wan2-1-fast',          name: 'Wan 2.1 Fast (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'multimodalart/wan2-1-fast', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). IMPORTANT (verified from this Space\'s own app.py, Dec 3, 2026): the Space is IMAGE-to-video ONLY — its generate_video raises "Please upload an input image." when no input image is given, so in this app\'s text-to-video mode it is only the second attempt after LTX and normally errors. Its duration_seconds is also hard-capped at 3.4s (frames = duration x 24fps, max 81 frames). Videos are usually silent (no audio).' },
-  { id: 'hf-ltx-video',            name: 'LTX Video Distilled (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'Lightricks/ltx-video-distilled', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). The working TEXT-to-video engine (runs first; the Wan Space needs an input image). Native clips up to ~8.5s: the app scales duration_ui with your requested length (30fps, frames snapped to 8n+1, max 257). If the AI clip is still shorter than the duration you picked, the app auto-extends it to that length with a seamless ping-pong (forward+reverse) loop and labels it honestly in the gallery ("AI clip Xs → extended to Ys (loop)"). (Lightricks/LTX-2-3 was NOT wired: it runs Gradio 6, whose queue stream rejected the Gradio 5 queue protocol in testing — 404 session_not_found.) Videos are usually silent (no audio).' },
+  { id: 'hf-ltx-video',            name: 'LTX Video Distilled (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'Lightricks/ltx-video-distilled', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). The working TEXT-to-video engine (runs first; the Wan Space needs an input image). Native clips up to ~8.5s: the app scales duration_ui with your requested length (30fps, frames snapped to 8n+1, max 257). If the AI clip is still shorter than the duration you picked, the app auto-extends it to that length with a seamless ping-pong (forward+reverse) loop and labels it honestly in the gallery ("AI clip Xs → extended to Ys (loop)"). (Lightricks/LTX-2-3 is wired separately in v1.7 via the Gradio 6 /call protocol — see model hf-ltx-2-3.) Videos are usually silent (no audio).' },
   { id: 'hf-animatediff-saver',    name: 'AnimateDiff Lightning Saver — kam quota (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'ByteDance/AnimateDiff-Lightning', note: 'FREE — SAVER option: runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card) but costs MUCH less quota per video than LTX. Verified from this Space\'s own app.py (Dec 3, 2026): its generate function is @spaces.GPU(enable_queue=True) with NO duration and NO size requested — the cheapest ZeroGPU allocation class (spaces-library default 60s at default size), vs LTX\'s 60–75s at size "xlarge" (billed ~2x — one 10s LTX request was live-observed costing 150 GPU-seconds of the ~300/day free quota). Genuine text-to-video (prompt only, no image needed). Trade-off, honestly: quality is LIGHTER than LTX (SD1.5-era AnimateDiff, 512x512) and the native clip is only ~1.6s (16 frames at 10fps) — the app auto-extends it to the length you pick with the seamless ping-pong (forward+reverse) loop, labelled in the gallery ("AI clip 1.6s → extended to Ys (loop)"). Pick this when you want MORE videos per day; pick LTX when you want the best quality per video. Videos are usually silent (no audio).' },
+  { id: 'hf-ltx-2-3',              name: 'LTX-2.3 — sab se best FREE (Hugging Face, AUDIO ke saath)', type: 'video', provider: 'huggingface', free: true, key: 'HF_TOKEN', model: 'Lightricks/LTX-2-3', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). The BEST free model wired (v1.7): native resolution up to 1536x1024 (9:16 mein 1024x1536 — free models mein sab se zyada), 1–10 second native clips at 24fps, aur ye model video ke SAATH AUDIO bhi generate karta hai (doosre HF models aam taur par khamosh hote hain). Quota cost: flat 75 GPU-seconds per video (purane LTX ke ~150 se aadha). Ye Space Gradio 6 par hai — is ka queue protocol pehle fail hua tha (404 session_not_found), is liye v1.7 mein ye naye /call protocol se wired hai; pehla asal generation test quota reset ke baad hoga. Agar AI clip tumhari chuni hui length se chhota ho to app usay ping-pong loop se exact length tak barha deta hai aur gallery mein saaf label karta hai.' },
+  { id: 'hf-cogvideox-2b',         name: 'CogVideoX-2B (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'zai-org/CogVideoX-2B-Space', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Fixed ~6 second clip, 720x480, 8fps, silent (no audio). HONEST WARNING: is ki quota cost boht zyada hai — flat 240 GPU-seconds, matlab din ki free quota (~300) ka zyada tar hissa EK video mein. Sirf tab chuno jab khaas taur par yehi model try karna ho; roz ke istemal ke liye LTX-2.3 ya Saver behtar hai. Ye model sirf tab chalta hai jab TUM isay chuno — auto-fallback mein kabhi nahi aata.' },
+  { id: 'hf-cogvideox-5b',         name: 'CogVideoX-5B (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'zai-org/CogVideoX-5B-Space', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Bigger CogVideoX: fixed ~6 second clip, 720x480, 8fps, silent (no audio). HONEST WARNING: quota cost flat 300 GPU-seconds — takreeban POORI din ki free quota ek hi video mein khatam. Sirf tab chuno jab khaas taur par yehi model try karna ho. Ye model sirf tab chalta hai jab TUM isay chuno — auto-fallback mein kabhi nahi aata.' },
   { id: 'gemini-nano-banana',      name: 'Gemini Nano Banana',            type: 'image', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Free tier available WITH a free Google AI Studio key (GEMINI_API_KEY). Key required.' },
   { id: 'veo-3.1',                 name: 'Veo 3.1',                       type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API — Veo video is NOT in the free tier. Key required.' },
   { id: 'veo-3.1-fast',            name: 'Veo 3.1 Fast',                  type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API. Key required.' },
@@ -661,6 +664,54 @@ const HF_SPACES = {
         null, null, h, w, 'text-to-video', durUi, frames, hasSeed ? job.seed : 42, !hasSeed, 1, true];
     },
   },
+  'hf-ltx-2-3': {
+    space: 'Lightricks/LTX-2-3',
+    host: 'https://lightricks-ltx-2-3.hf.space',
+    endpoint: 'generate_video',
+    apiPrefix: '/gradio_api',
+    protocol: 'call', // Gradio 6.8 — its queue/data stream rejected the Gradio 5 queue protocol (404 session_not_found, Dec 3, 2026), so this Space is called via the /call/<api_name> flow instead
+    // Call signature verified from the live /config (Dec 3, 2026):
+    // [input_image (null = true text-to-video), prompt, duration_seconds
+    // (1–10), flag, seed, flag, height, width] — HEIGHT BEFORE WIDTH.
+    // Native output up to 1536x1024 (9:16: 1024x1536), 24fps, and the
+    // pipeline generates AUDIO with the video. @spaces.GPU(duration=75)
+    // FLAT — half the observed cost of the older LTX distilled Space.
+    buildData(job) {
+      let h = 1024, w = 1536;
+      if (job.ratio === '9:16') { h = 1536; w = 1024; }
+      else if (job.ratio === '1:1') { h = 1024; w = 1024; }
+      const dur = Math.min(10, Math.max(1, parseInt(job.duration, 10) || 5));
+      const hasSeed = Number.isInteger(job.seed);
+      return [null, job.prompt || 'a beautiful scene, cinematic motion', dur, false, hasSeed ? job.seed : 42, true, h, w];
+    },
+  },
+  'hf-cogvideox-2b': {
+    space: 'zai-org/CogVideoX-2B-Space',
+    host: 'https://zai-org-cogvideox-2b-space.hf.space',
+    endpoint: 'generate',
+    apiPrefix: '/gradio_api', // Gradio 5.34 queue flow
+    // Signature (live /config, Dec 3, 2026): [prompt, steps, duration] ->
+    // fixed 49 frames at 8fps = ~6.1s, 720x480, silent. @spaces.GPU
+    // (duration=240) FLAT — very quota-expensive; picked-only, never a
+    // fallback (see runHfVideo canonical order).
+    buildData(job) {
+      return [job.prompt || 'a beautiful scene, cinematic motion', 50, 6.0];
+    },
+  },
+  'hf-cogvideox-5b': {
+    space: 'zai-org/CogVideoX-5B-Space',
+    host: 'https://zai-org-cogvideox-5b-space.hf.space',
+    endpoint: 'generate',
+    apiPrefix: '/gradio_api', // Gradio 5.34 queue flow
+    // Signature (live /config, Dec 3, 2026): [prompt, image(null),
+    // negative(null), guidance 0.8?, seed -1, sr=false, rife=false] ->
+    // 49 frames at 8fps = ~6.1s, 720x480, silent. @spaces.GPU
+    // (duration=300) FLAT — a full day of free quota in one run;
+    // picked-only, never a fallback.
+    buildData(job) {
+      return [job.prompt || 'a beautiful scene, cinematic motion', null, null, 0.8, -1, false, false];
+    },
+  },
   'hf-animatediff-saver': {
     space: 'ByteDance/AnimateDiff-Lightning',
     host: 'https://bytedance-animatediff-lightning.hf.space',
@@ -759,6 +810,106 @@ function hfExtractFileData(arr) {
   if (!v || typeof v !== 'object' || (!v.path && !v.url)) return null;
   return v;
 }
+// Shared result download (used by both the queue flow and the call flow).
+async function hfDownloadFile(job, cfg, apiBase, file, token) {
+  const dlUrl = (typeof file.url === 'string' && /^https?:\/\//.test(file.url))
+    ? file.url
+    : `${apiBase}/file=${encodeURI(String(file.path))}`;
+  let buf;
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 180000);
+    try {
+      const resp = await fetch(dlUrl, { headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'video/*,*/*', 'User-Agent': 'A4HiggsStudio/' + VERSION }, signal: ctrl.signal });
+      if (!resp.ok) throw new Error(`Hugging Face result download failed — HTTP ${resp.status}`);
+      buf = Buffer.from(await resp.arrayBuffer());
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('Hugging Face result download timed out after 180s');
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+  const isMp4 = buf.length > 8 && buf.slice(4, 8).toString('ascii') === 'ftyp';
+  const isWebm = buf.length > 4 && buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3;
+  if (buf.length < 10000 || (!isMp4 && !isWebm)) throw new Error(`Hugging Face result download did not look like a video (${buf.length} bytes)`);
+  const out = path.join(OUTPUTS, `higgs-${job.id}.${isWebm ? 'webm' : 'mp4'}`);
+  fs.writeFileSync(out, buf);
+  return out;
+}
+// Gradio 6 CALL flow (for Lightricks/LTX-2-3, whose queue/data stream
+// rejected the Gradio 5 queue protocol with 404 session_not_found):
+//   POST {host}/gradio_api/call/<api_name> {data} -> {event_id}
+//   GET  {host}/gradio_api/call/<api_name>/<event_id> -> SSE:
+//        "event: complete" + "data: [<outputs>]" on success,
+//        "event: error" (+ optional data) on failure.
+async function hfCallSpaceViaCall(job, cfg, token) {
+  const data = cfg.buildData(job);
+  const apiBase = cfg.host + (cfg.apiPrefix != null ? cfg.apiPrefix : '/gradio_api');
+  const callUrl = `${apiBase}/call/${cfg.endpoint}`;
+  job.providerUrl = callUrl;
+  job.hfRequest = { space: cfg.space, endpoint: cfg.endpoint, protocol: 'call', data: data.map(d => typeof d === 'string' && d.length > 120 ? d.slice(0, 120) + '…' : d) };
+  let eventId = null;
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 150000);
+    try {
+      const resp = await fetch(callUrl, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'A4HiggsStudio/' + VERSION },
+        body: JSON.stringify({ data }),
+        signal: ctrl.signal,
+      });
+      const text = await resp.text();
+      if (!resp.ok) throw new Error(`Hugging Face Space ${cfg.space} call failed — HTTP ${resp.status}: ${text.slice(0, 400)}`);
+      let j = null; try { j = JSON.parse(text); } catch {}
+      eventId = j && j.event_id ? String(j.event_id) : null;
+      if (!eventId) throw new Error(`Hugging Face Space ${cfg.space} call returned no event_id: ${text.slice(0, 300)}`);
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error(`Hugging Face Space ${cfg.space} call timed out after 150s (Space may be asleep — retry)`);
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+  job.hfEventId = eventId;
+  let sseText = '';
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), HF_TIMEOUT_MS);
+    try {
+      const resp = await fetch(`${callUrl}/${encodeURIComponent(eventId)}`, {
+        headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'text/event-stream', 'User-Agent': 'A4HiggsStudio/' + VERSION },
+        signal: ctrl.signal,
+      });
+      if (!resp.ok) throw new Error(`Hugging Face Space ${cfg.space} call stream failed — HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+      sseText = await resp.text();
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error(`Hugging Face Space ${cfg.space} generation timed out after ~${Math.round(HF_TIMEOUT_MS / 60000)} minutes in the ZeroGPU queue`);
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+  // Parse the call-flow SSE: track the current event, read its data payload.
+  let outputs = null, errorMsg = null, curEvent = null;
+  for (const line of String(sseText || '').split(/\r?\n/)) {
+    if (line.startsWith('event:')) { curEvent = line.slice(6).trim(); continue; }
+    if (!line.startsWith('data:')) continue;
+    const raw = line.slice(5).trim();
+    if (curEvent === 'error') {
+      errorMsg = (raw && raw !== 'null') ? raw.slice(0, 500) : 'Space returned an error without details (Gradio call protocol)';
+      continue;
+    }
+    if (curEvent === 'complete' && raw && raw !== 'null') {
+      try { const parsed = JSON.parse(raw); if (Array.isArray(parsed)) outputs = parsed; } catch {}
+    }
+  }
+  if (!outputs && !errorMsg) {
+    // Last resort: surface any ZeroGPU/quota wording in the raw stream so
+    // the fail-fast quota handling in runHfVideo can catch it.
+    const m = String(sseText).match(/.{0,80}zerogpu.{0,200}/i);
+    if (m) errorMsg = m[0].replace(/\s+/g, ' ').slice(0, 400);
+  }
+  if (errorMsg) throw new Error(`Hugging Face Space ${cfg.space} error: ${errorMsg}`);
+  const file = hfExtractFileData(outputs);
+  if (!file) throw new Error(`Hugging Face Space ${cfg.space} finished without a video file (call flow; raw stream tail: ${String(sseText).slice(-300).replace(/\s+/g, ' ')})`);
+  return hfDownloadFile(job, cfg, apiBase, file, token);
+}
 async function hfCallSpace(job, cfg, token) {
   const data = cfg.buildData(job);
   // Gradio 5 Spaces serve the queue API under /gradio_api; Gradio 4 Spaces
@@ -822,29 +973,8 @@ async function hfCallSpace(job, cfg, token) {
   if (!file) {
     throw new Error(`Hugging Face Space ${cfg.space} finished without a video file (last queue msg: ${lastMsg || 'none'}; raw stream tail: ${sseText.slice(-300).replace(/\s+/g, ' ')})`);
   }
-  // 3) Download the generated file (its ready `url`, or /gradio_api/file=<path>).
-  const dlUrl = (typeof file.url === 'string' && /^https?:\/\//.test(file.url))
-    ? file.url
-    : `${apiBase}/file=${encodeURI(String(file.path))}`;
-  let buf;
-  {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 180000);
-    try {
-      const resp = await fetch(dlUrl, { headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'video/*,*/*', 'User-Agent': 'A4HiggsStudio/' + VERSION }, signal: ctrl.signal });
-      if (!resp.ok) throw new Error(`Hugging Face result download failed — HTTP ${resp.status}`);
-      buf = Buffer.from(await resp.arrayBuffer());
-    } catch (e) {
-      if (e.name === 'AbortError') throw new Error('Hugging Face result download timed out after 180s');
-      throw e;
-    } finally { clearTimeout(timer); }
-  }
-  const isMp4 = buf.length > 8 && buf.slice(4, 8).toString('ascii') === 'ftyp';
-  const isWebm = buf.length > 4 && buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3;
-  if (buf.length < 10000 || (!isMp4 && !isWebm)) throw new Error(`Hugging Face result download did not look like a video (${buf.length} bytes)`);
-  const out = path.join(OUTPUTS, `higgs-${job.id}.${isWebm ? 'webm' : 'mp4'}`);
-  fs.writeFileSync(out, buf);
-  return out;
+  // 3) Download the generated file (shared with the call flow).
+  return hfDownloadFile(job, cfg, apiBase, file, token);
 }
 async function runHfVideo(job) {
   const token = process.env.HF_TOKEN;
@@ -861,7 +991,11 @@ async function runHfVideo(job) {
   // (History: v1.4 tried Wan first, so Wan always errored and every
   // output silently came from LTX at a fixed 2s = 1.9s; v1.5 made LTX
   // unconditionally first, ignoring the picked model.)
-  const canonical = ['hf-ltx-video', 'hf-animatediff-saver', 'hf-wan2-1-fast'];
+  // v1.7: LTX-2-3 leads the fallback order (best quality + audio, flat
+  // 75 GPU-s). The CogVideoX Spaces are deliberately NOT in this list —
+  // at 240/300 flat GPU-seconds they run ONLY when the user picks them,
+  // never as an automatic fallback.
+  const canonical = ['hf-ltx-2-3', 'hf-ltx-video', 'hf-animatediff-saver', 'hf-wan2-1-fast'];
   const order = [pickedId, ...canonical.filter(id => id !== pickedId)];
   let lastErr = null, attempts = 0, firstTriedSpace = null;
   for (const id of order) {
@@ -869,7 +1003,7 @@ async function runHfVideo(job) {
     attempts++;
     if (!firstTriedSpace) firstTriedSpace = cfg.space;
     try {
-      const out = await hfCallSpace(job, cfg, token);
+      const out = cfg.protocol === 'call' ? await hfCallSpaceViaCall(job, cfg, token) : await hfCallSpace(job, cfg, token);
       const meta = await probe(out);
       job.hasAudio = !!meta.hasAudio; // HF video models are usually silent — verified per file, never assumed
       job.engine = 'huggingface';
@@ -1294,8 +1428,8 @@ const server = http.createServer(async (req, res) => {
           pollinations: { free: true, tested: POLLINATIONS_TESTED, imageApi: 'image.pollinations.ai (Classic, anonymous)', videoModel: 'wan-fast via gen.pollinations.ai (paid_only — attempted anonymously, local fallback)' },
           gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi, agnes: KEYS.agnes, huggingface: KEYS.hf,
         },
-        freeVideoHF: { provider: 'huggingface', keyConfigured: KEYS.hf, models: ['Lightricks/ltx-video-distilled', 'ByteDance/AnimateDiff-Lightning', 'multimodalart/wan2-1-fast'], defaultModel: 'Lightricks/ltx-video-distilled',
-          note: 'FREE — real AI text-to-video via Hugging Face ZeroGPU Spaces, authenticated with the user\'s own free HF account token (HF_TOKEN) so it uses HIS daily ZeroGPU quota (anonymous shared-IP quota was exhausted). The free daily quota is LIMITED (~300 GPU-seconds/day): LTX Video Distilled is the quality option (duration scales with the request, native ceiling ~8.5s) but quota-hungry — its Space requests 60–75 GPU-seconds at size xlarge (billed ~2x; one 10s request was live-observed costing 150 GPU-seconds). The AnimateDiff Lightning SAVER (modelId "hf-animatediff-saver") requests no explicit GPU duration/size in its app.py — the cheapest allocation class — so it costs much less quota per video and allows MORE videos per day, at lighter SD1.5-era quality (512x512, ~1.6s native clip). The Wan 2.1 Space is image-to-video only (its generate_video requires an input image — verified from its app.py) so it is only a fallback attempt. The model the user picks runs first; the others are fallbacks with real errors recorded. Any provider clip shorter than the requested duration is auto-extended to that length in-app with a ping-pong (forward+reverse) loop and labelled extended:"pingpong-loop" with providerDurationSec kept honest. Generation can take minutes in the ZeroGPU queue; videos are usually silent (no audio). Mode: "ai-video-hf".' },
+        freeVideoHF: { provider: 'huggingface', keyConfigured: KEYS.hf, models: ['Lightricks/LTX-2-3', 'Lightricks/ltx-video-distilled', 'ByteDance/AnimateDiff-Lightning', 'zai-org/CogVideoX-2B-Space', 'zai-org/CogVideoX-5B-Space', 'multimodalart/wan2-1-fast'], defaultModel: 'Lightricks/LTX-2-3',
+          note: 'FREE — real AI text-to-video via Hugging Face ZeroGPU Spaces, authenticated with the user\'s own free HF account token (HF_TOKEN) so it uses HIS daily ZeroGPU quota (anonymous shared-IP quota was exhausted). The free daily quota is LIMITED (~300 GPU-seconds/day): LTX-2.3 (v1.7, modelId hf-ltx-2-3) is the best option — up to 1536x1024, 1-10s, WITH generated audio, flat 75 GPU-seconds via the Gradio 6 call protocol; CogVideoX-2B/5B are wired picked-only (flat 240/300 GPU-s, 720x480, ~6s, silent). LTX Video Distilled is the older quality option (duration scales with the request, native ceiling ~8.5s) but quota-hungry — its Space requests 60–75 GPU-seconds at size xlarge (billed ~2x; one 10s request was live-observed costing 150 GPU-seconds). The AnimateDiff Lightning SAVER (modelId "hf-animatediff-saver") requests no explicit GPU duration/size in its app.py — the cheapest allocation class — so it costs much less quota per video and allows MORE videos per day, at lighter SD1.5-era quality (512x512, ~1.6s native clip). The Wan 2.1 Space is image-to-video only (its generate_video requires an input image — verified from its app.py) so it is only a fallback attempt. The model the user picks runs first; the others are fallbacks with real errors recorded. Any provider clip shorter than the requested duration is auto-extended to that length in-app with a ping-pong (forward+reverse) loop and labelled extended:"pingpong-loop" with providerDurationSec kept honest. Generation can take minutes in the ZeroGPU queue; videos are usually silent (no audio). Mode: "ai-video-hf".' },
         freeVideo: { provider: 'agnes', keyConfigured: KEYS.agnes, models: ['agnes-video-2.5-flash', 'agnes-video-2.5', 'agnes-video-v2.0'], defaultModel: 'agnes-video-2.5-flash',
           note: 'FREE PROMO (limited-time, listed $0/second) — needs the free Agnes account key (AGNES_API_KEY) configured on the server. Default model agnes-video-2.5-flash; clips 4–12 seconds at 720P. Text-to-video + image-to-video (public image URL only) with automatic AAC audio. If the returned clip is shorter than the requested duration, the app auto-extends it to that length with a ping-pong (forward+reverse) loop (audio looped too) and labels it extended:"pingpong-loop". Mode: "ai-video-free". agnes-video-v2.0 was temporarily unavailable upstream on Dec 3, 2026 — use Flash.' },
         models: MODEL_CATALOG.length, freeModels: FREE_MODELS.length, freeModelIds: FREE_MODELS.map(m => m.id),
