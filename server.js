@@ -63,7 +63,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.5';
+const VERSION = '1.5.1';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -1068,7 +1068,7 @@ async function maybeExtendToRequestedDuration(job, srcPath) {
   const real = meta.duration || 0;
   if (!real) return srcPath;
   job.providerDurationSec = Math.round(real * 10) / 10;
-  if (real >= target * 0.85) return srcPath; // provider delivered (nearly) the asked length — untouched
+  if (real >= target - 0.5) return srcPath; // provider delivered (nearly) the asked length — untouched
   const outPath = await extendWithPingPong(job, srcPath, target);
   const fin = await probe(outPath);
   job.extended = 'pingpong-loop';
