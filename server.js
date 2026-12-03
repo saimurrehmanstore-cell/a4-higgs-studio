@@ -13,6 +13,17 @@
 // KEY PROVIDERS (env-gated, never faked): GEMINI_API_KEY / RUNWARE_API_KEY /
 // MUAPI_API_KEY flip their catalog entries to "available" in /api/health and
 // /api/models. Paid/key models are NEVER labelled FREE.
+// FREE VIDEO (v1.4): Hugging Face Spaces (ZeroGPU) — real text-to-video via
+// public Gradio Spaces, authenticated with the user's OWN free HF token
+// (env HF_TOKEN) so generations draw on HIS daily ZeroGPU quota instead of
+// the anonymous shared-IP quota (exhausted/overdrawn on this VM — see
+// ~/workspace/free-video-test/NOTES.md). Primary Space:
+// multimodalart/wan2-1-fast (/generate_video); fallback:
+// Lightricks/ltx-video-distilled (/text_to_video). Gradio 5 queue flow: POST /gradio_api/queue/join
+// {data:[...], fn_index, session_hash} -> GET /gradio_api/queue/data
+// (SSE) until process_completed / process_failed (real error text). These
+// models are usually SILENT — audio is detected per file via ffprobe,
+// never assumed. Without HF_TOKEN the mode returns a clear 501.
 // FREE VIDEO (v1.2, protocol fixed v1.3): Agnes AI — video models
 // agnes-video-2.5-flash / agnes-video-2.5 are listed at $0/second
 // (limited-time promo) on a FREE Agnes account (no card). Wired for real
@@ -38,7 +49,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.3';
+const VERSION = '1.4';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -59,6 +70,7 @@ const KEYS = {
   runware: !!process.env.RUNWARE_API_KEY,
   muapi: !!process.env.MUAPI_API_KEY,
   agnes: !!process.env.AGNES_API_KEY,
+  hf: !!process.env.HF_TOKEN,
 };
 // Result of the last live Pollinations test run against this code (written by
 // the v1.1 live-test session; surfaced verbatim in /api/health).
@@ -80,6 +92,8 @@ const MODEL_CATALOG = [
   { id: 'agnes-video-2.5-flash',   name: 'Agnes Video 2.5 Flash',         type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5-flash', note: 'FREE PROMO — listed $0/second promo (was $0.025/s) — needs free Agnes account key (AGNES_API_KEY; free signup at platform.agnes-ai.com, no card). DEFAULT Agnes model. Text-to-video + image-to-video (public image URL) WITH automatic audio (AAC). Clips 4–12 seconds, 720P only.' },
   { id: 'agnes-video-2.5',         name: 'Agnes Video 2.5',               type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY; free signup, no card). Same 2.5 protocol as Flash; app sends size 720P. Text-to-video + image-to-video (public image URL) WITH automatic audio (AAC). Clips 4–12 seconds.' },
   { id: 'agnes-video-v2',          name: 'Agnes Video v2.0',              type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-v2.0', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY). NOTE: temporarily unavailable on Agnes (tested Dec 3, 2026 — upstream returned "Model agnes-video-v2.0 is temporarily unavailable") — use Flash instead.' },
+  { id: 'hf-wan2-1-fast',          name: 'Wan 2.1 Fast (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'multimodalart/wan2-1-fast', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Real AI text-to-video via the multimodalart/wan2-1-fast Space (Gradio). App sends the smallest settings (~2–3s clips) to conserve quota. Videos are usually silent (no audio).' },
+  { id: 'hf-ltx-video',            name: 'LTX Video Distilled (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'Lightricks/ltx-video-distilled', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Real AI text-to-video via the Lightricks/ltx-video-distilled Space (Gradio 5); wired as the automatic fallback if the Wan Space errors. (Lightricks/LTX-2-3 was NOT wired: it runs Gradio 6, whose queue stream rejected the Gradio 5 queue protocol in testing — 404 session_not_found.) Videos are usually silent (no audio).' },
   { id: 'gemini-nano-banana',      name: 'Gemini Nano Banana',            type: 'image', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Free tier available WITH a free Google AI Studio key (GEMINI_API_KEY). Key required.' },
   { id: 'veo-3.1',                 name: 'Veo 3.1',                       type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API — Veo video is NOT in the free tier. Key required.' },
   { id: 'veo-3.1-fast',            name: 'Veo 3.1 Fast',                  type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API. Key required.' },
@@ -97,6 +111,7 @@ const MODEL_CATALOG = [
 const FREE_MODELS = MODEL_CATALOG.filter(m => m.free);
 function modelAvailable(m) {
   if (m.provider === 'agnes') return KEYS.agnes; // free promo, but the free account key must be configured
+  if (m.provider === 'huggingface') return KEYS.hf; // free, but runs on the user's own HF account quota — token must be configured
   if (m.free) return true;
   if (m.provider === 'gemini') return KEYS.gemini;
   if (m.provider === 'runware') return KEYS.runware;
@@ -459,6 +474,273 @@ async function runAgnesVideo(job, payload = {}) {
   }
 }
 
+// ---------------- Hugging Face Spaces (FREE video, user's own quota) ----
+// Schemas verified Dec 3, 2026 from the live public info endpoints
+// (GET https://<space-host>/gradio_api/info):
+// PRIMARY  multimodalart/wan2-1-fast (Gradio 5.30.0), endpoint /generate_video,
+//   params IN ORDER: [input_image (Image, null for text-to-video), prompt,
+//   height (512; 128–896), width (896; 128–896), negative_prompt,
+//   duration_seconds (2; 0.3–3.4), guidance_scale (1.0), steps (4; 1–30),
+//   seed (42), randomize_seed (true)] -> returns [Generated Video (FileData), Seed]
+// FALLBACK Lightricks/ltx-video-distilled (Gradio 5.42.0), endpoint
+//   /text_to_video, params IN ORDER: [prompt, negative_prompt,
+//   input_image_filepath (null), input_video_filepath (null), height_ui
+//   (512), width_ui (704), mode ("text-to-video"), duration_ui (2),
+//   ui_frames_to_use (9), seed_ui (42), randomize_seed (true),
+//   ui_guidance_scale (1), improve_texture_flag (true)]
+//   -> returns [Generated Video (FileData), Seed]
+// (Lightricks/LTX-2-3 was rejected as fallback: it runs Gradio 6.8 and its
+// queue/data stream answered the Gradio 5 queue protocol with
+// "unexpected_error: 404 session_not_found" in the Dec 3, 2026 test.)
+// Call flow (Gradio 5 QUEUE flow — chosen over /gradio_api/call/<endpoint>
+// because the call-flow result stream reports failures only as
+// "event: error / data: null" with NO message, verified live Dec 3, 2026,
+// while the queue flow carries the real upstream error text, e.g. the
+// ZeroGPU quota messages in NOTES.md):
+//   POST {host}/gradio_api/queue/join
+//     JSON {data:[...], fn_index:<from /config dependencies>, session_hash:<random>}
+//     -> 200 {event_id:"..."}
+//   GET  {host}/gradio_api/queue/data?session_hash=<same hash>
+//     -> SSE "data: {json}" lines with msg: estimation / process_starts /
+//        process_generating / process_completed (data.data = outputs,
+//        data.success) / process_failed (data.error = real message) /
+//        heartbeat. fn_index for "generate_video" is 2 on BOTH wired
+//        Spaces (verified from their /config, Dec 3, 2026); the code still
+//        resolves it dynamically from /config and falls back to 2.
+// The FileData carries `path` and usually a ready `url`; files download
+// from {host}/gradio_api/file=<path>.
+// Every request carries Authorization: Bearer <HF_TOKEN> so the run counts
+// against the USER's daily ZeroGPU quota (anonymous calls from this VM's
+// shared egress IP were rejected: "You have exceeded your ZeroGPU runs
+// limit"). Settings are kept minimal (2–3s, fewest steps, small frames) to
+// conserve that quota. HF_SPACE / HF_ENDPOINT env vars override the PRIMARY
+// space host / endpoint without a code change.
+const HF_DEFAULT_MODEL_ID = 'hf-wan2-1-fast';
+const HF_TIMEOUT_MS = 10 * 60 * 1000; // ZeroGPU queue can be slow
+const HF_NEGATIVE_WAN = 'Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards, watermark, text, signature';
+function hfHostFromEnv(v, fallbackHost) {
+  if (!v) return fallbackHost;
+  const s = String(v).trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(s)) return s;
+  // "owner/name" form -> https://owner-name.hf.space
+  return 'https://' + s.replace('/', '-').toLowerCase() + '.hf.space';
+}
+const HF_SPACES = {
+  'hf-wan2-1-fast': {
+    space: 'multimodalart/wan2-1-fast',
+    host: hfHostFromEnv(process.env.HF_SPACE, 'https://multimodalart-wan2-1-fast.hf.space'),
+    endpoint: String(process.env.HF_ENDPOINT || 'generate_video').replace(/^\/+/, ''),
+    // Schema order: [input_image, prompt, height, width, negative_prompt,
+    // duration_seconds, guidance_scale, steps, seed, randomize_seed]
+    buildData(job) {
+      const secs = job.duration >= 5 ? 3 : 2; // duration_seconds range 0.3–3.4 — keep quota burn low
+      let h = 512, w = 896;
+      if (job.ratio === '9:16') { h = 896; w = 512; }
+      else if (job.ratio === '1:1') { h = 640; w = 640; }
+      const hasSeed = Number.isInteger(job.seed);
+      return [null, job.prompt || 'a beautiful scene, cinematic motion', h, w, HF_NEGATIVE_WAN, secs, 1.0, 4, hasSeed ? job.seed : 42, !hasSeed];
+    },
+  },
+  'hf-ltx-video': {
+    space: 'Lightricks/ltx-video-distilled',
+    host: 'https://lightricks-ltx-video-distilled.hf.space',
+    endpoint: 'text_to_video',
+    // Schema order (from /gradio_api/info, Dec 3, 2026): [prompt,
+    // negative_prompt, input_image_filepath, input_video_filepath,
+    // height_ui, width_ui, mode, duration_ui, ui_frames_to_use, seed_ui,
+    // randomize_seed, ui_guidance_scale, improve_texture_flag]
+    // ui_frames_to_use minimum (9) + duration 2s keep the quota burn minimal.
+    buildData(job) {
+      let h = 512, w = 704;
+      if (job.ratio === '9:16') { h = 704; w = 512; }
+      else if (job.ratio === '1:1') { h = 640; w = 640; }
+      const hasSeed = Number.isInteger(job.seed);
+      return [job.prompt || 'a beautiful scene, cinematic motion',
+        'worst quality, inconsistent motion, blurry, jittery, distorted',
+        null, null, h, w, 'text-to-video', 2, 9, hasSeed ? job.seed : 42, !hasSeed, 1, true];
+    },
+  },
+};
+// Parses the queue/data SSE stream: lines of "data: {json}" whose `msg`
+// field drives the state machine. Returns the completed outputs array, or
+// the real upstream error text. Shapes verified live Dec 3, 2026 against
+// multimodalart/wan2-1-fast with an invalid token:
+//   success: {"msg":"process_completed","output":{"data":[<FileData>,<seed>]},"success":true}
+//   failure: {"msg":"process_completed","output":{"error":"You have exceeded
+//     your ZeroGPU runs limit. Authenticate with a Hugging Face token for
+//     more quota - https://huggingface.co/settings/tokens","title":"ZeroGPU
+//     quota exceeded"},"success":false}
+//   warning: {"msg":"log","log":"Falling back to IP-based quotas
+//     (InvalidAccessToken)","title":"ZeroGPU client warning"}
+// (process_failed with a top-level `error` is handled too, for other Spaces.)
+function hfParseQueueStream(text) {
+  let outputs = null, errorMsg = null, lastMsg = null, lastLog = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const raw = line.slice(5).trim();
+    if (!raw || raw === 'null') continue;
+    let m = null;
+    try { m = JSON.parse(raw); } catch { continue; }
+    if (!m || typeof m !== 'object' || !m.msg) continue;
+    lastMsg = m.msg;
+    if (m.msg === 'log' && m.log) lastLog = String(m.log).slice(0, 300);
+    else if (m.msg === 'process_completed') {
+      const out = (m.output && typeof m.output === 'object') ? m.output : null;
+      if (m.success === false) {
+        errorMsg = String((out && out.error) || m.error || (m.data && m.data.error) || 'Space reported process_completed with success=false').slice(0, 500);
+      } else if (out && Array.isArray(out.data)) outputs = out.data;
+      else if (m.data && Array.isArray(m.data.data)) outputs = m.data.data;
+      else if (Array.isArray(m.data)) outputs = m.data;
+    } else if (m.msg === 'process_failed') {
+      errorMsg = String(m.error || (m.output && m.output.error) || (m.data && m.data.error) || 'process_failed (no message)').slice(0, 500);
+    } else if (m.msg === 'unexpected_error') {
+      errorMsg = String(m.message || 'unexpected_error').slice(0, 500);
+    }
+  }
+  return { outputs, errorMsg, lastMsg, lastLog };
+}
+const hfFnIndexCache = new Map();
+async function hfResolveFnIndex(cfg, token) {
+  if (hfFnIndexCache.has(cfg.host)) return hfFnIndexCache.get(cfg.host);
+  let idx = 2; // verified from both Spaces' /config on Dec 3, 2026
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const resp = await fetch(cfg.host + '/config', { headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'A4HiggsStudio/' + VERSION }, signal: ctrl.signal });
+      if (resp.ok) {
+        const conf = await resp.json();
+        const deps = Array.isArray(conf.dependencies) ? conf.dependencies : [];
+        const found = deps.findIndex(d => d && d.api_name === cfg.endpoint);
+        if (found >= 0) idx = found;
+      }
+    } finally { clearTimeout(timer); }
+  } catch {}
+  hfFnIndexCache.set(cfg.host, idx);
+  return idx;
+}
+function hfExtractFileData(arr) {
+  if (!Array.isArray(arr) || !arr.length) return null;
+  let v = arr[0];
+  if (v && typeof v === 'object' && !v.path && !v.url && v.video && typeof v.video === 'object') v = v.video;
+  if (!v || typeof v !== 'object' || (!v.path && !v.url)) return null;
+  return v;
+}
+async function hfCallSpace(job, cfg, token) {
+  const data = cfg.buildData(job);
+  const joinUrl = `${cfg.host}/gradio_api/queue/join`;
+  job.providerUrl = joinUrl;
+  job.hfRequest = { space: cfg.space, endpoint: cfg.endpoint, data: data.map(d => typeof d === 'string' && d.length > 120 ? d.slice(0, 120) + '…' : d) };
+  if (process.env.HF_DEBUG_BODY) console.log('[hf] POST ' + joinUrl + ' data: ' + JSON.stringify(data).slice(0, 600));
+  // 1) Join the queue (Gradio 5 raw protocol: fn_index + client session_hash).
+  const fnIndex = await hfResolveFnIndex(cfg, token);
+  const sessionHash = crypto.randomBytes(8).toString('hex');
+  job.hfSessionHash = sessionHash;
+  let joinResp, joinText;
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 150000); // a sleeping ZeroGPU Space can take a while to wake and accept the join
+    try {
+      joinResp = await fetch(joinUrl, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'A4HiggsStudio/' + VERSION },
+        body: JSON.stringify({ data, event_data: null, fn_index: fnIndex, trigger_id: null, session_hash: sessionHash }),
+        signal: ctrl.signal,
+      });
+      joinText = await joinResp.text();
+    } catch (e) {
+      throw new Error(`Hugging Face Space ${cfg.space} queue join request failed: ${e.name === 'AbortError' ? 'timed out after 150s (Space may be asleep/starting — retry)' : e.message}`);
+    } finally { clearTimeout(timer); }
+  }
+  let joinJson = null;
+  try { joinJson = JSON.parse(joinText); } catch {}
+  if (!joinResp.ok) {
+    const detail = (joinJson && (joinJson.error || joinJson.detail || joinJson.message)) || joinText.slice(0, 400);
+    throw new Error(`Hugging Face Space ${cfg.space} queue join failed — HTTP ${joinResp.status}: ${typeof detail === 'string' ? detail : JSON.stringify(detail).slice(0, 400)}`);
+  }
+  if (joinJson && joinJson.event_id) job.hfEventId = String(joinJson.event_id);
+  // 2) Stream queue/data (SSE) until process_completed / process_failed or
+  // the deadline. The stream stays open while queued/running, so a single
+  // long read with the overall timeout is the poll.
+  let sseText = '';
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), HF_TIMEOUT_MS);
+    try {
+      const resp = await fetch(`${cfg.host}/gradio_api/queue/data?session_hash=${encodeURIComponent(sessionHash)}`, {
+        headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'text/event-stream', 'User-Agent': 'A4HiggsStudio/' + VERSION },
+        signal: ctrl.signal,
+      });
+      if (!resp.ok) throw new Error(`Hugging Face Space ${cfg.space} queue stream failed — HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+      sseText = await resp.text();
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error(`Hugging Face Space ${cfg.space} generation timed out after ~${Math.round(HF_TIMEOUT_MS / 60000)} minutes in the ZeroGPU queue`);
+      throw new Error(`Hugging Face Space ${cfg.space} queue stream failed: ${e.message}`);
+    } finally { clearTimeout(timer); }
+  }
+  const { outputs, errorMsg, lastMsg, lastLog } = hfParseQueueStream(sseText);
+  if (lastLog) job.hfLog = lastLog;
+  if (errorMsg) throw new Error(`Hugging Face Space ${cfg.space} error: ${errorMsg}`);
+  const file = hfExtractFileData(outputs);
+  if (!file) {
+    throw new Error(`Hugging Face Space ${cfg.space} finished without a video file (last queue msg: ${lastMsg || 'none'}; raw stream tail: ${sseText.slice(-300).replace(/\s+/g, ' ')})`);
+  }
+  // 3) Download the generated file (its ready `url`, or /gradio_api/file=<path>).
+  const dlUrl = (typeof file.url === 'string' && /^https?:\/\//.test(file.url))
+    ? file.url
+    : `${cfg.host}/gradio_api/file=${encodeURI(String(file.path))}`;
+  let buf;
+  {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 180000);
+    try {
+      const resp = await fetch(dlUrl, { headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'video/*,*/*', 'User-Agent': 'A4HiggsStudio/' + VERSION }, signal: ctrl.signal });
+      if (!resp.ok) throw new Error(`Hugging Face result download failed — HTTP ${resp.status}`);
+      buf = Buffer.from(await resp.arrayBuffer());
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('Hugging Face result download timed out after 180s');
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+  const isMp4 = buf.length > 8 && buf.slice(4, 8).toString('ascii') === 'ftyp';
+  const isWebm = buf.length > 4 && buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3;
+  if (buf.length < 10000 || (!isMp4 && !isWebm)) throw new Error(`Hugging Face result download did not look like a video (${buf.length} bytes)`);
+  const out = path.join(OUTPUTS, `higgs-${job.id}.${isWebm ? 'webm' : 'mp4'}`);
+  fs.writeFileSync(out, buf);
+  return out;
+}
+async function runHfVideo(job) {
+  const token = process.env.HF_TOKEN;
+  if (!token) throw new Error('provider key not configured: HF_TOKEN');
+  const entry = MODEL_CATALOG.find(m => m.id === job.modelId);
+  const pickedId = (entry && entry.provider === 'huggingface' && HF_SPACES[entry.id]) ? entry.id : HF_DEFAULT_MODEL_ID;
+  // Primary = the picked Space; the other wired Space is the fallback.
+  const order = [pickedId, ...Object.keys(HF_SPACES).filter(id => id !== pickedId)];
+  let lastErr = null;
+  for (const id of order) {
+    const cfg = HF_SPACES[id];
+    try {
+      const out = await hfCallSpace(job, cfg, token);
+      const meta = await probe(out);
+      job.hasAudio = !!meta.hasAudio; // HF video models are usually silent — verified per file, never assumed
+      job.engine = 'huggingface';
+      job.providerModel = (MODEL_CATALOG.find(m => m.id === id) || {}).name || cfg.space;
+      job.hfSpace = cfg.space;
+      if (id !== pickedId) job.hfFallbackFrom = HF_SPACES[pickedId].space;
+      return out;
+    } catch (e) {
+      lastErr = e;
+      job.providerError = String(e.message || e).slice(0, 600);
+      (job.hfErrors = job.hfErrors || []).push({ space: cfg.space, error: String(e.message || e).slice(0, 400) });
+      // Fall through to the fallback Space; the real errors stay on the job.
+    }
+  }
+  if (job.hfErrors && job.hfErrors.length > 1) {
+    throw new Error('Hugging Face generation failed on both wired Spaces — primary: ' + job.hfErrors[0].error + ' | fallback: ' + job.hfErrors[1].error);
+  }
+  throw lastErr || new Error('Hugging Face generation failed on all wired Spaces');
+}
+
 // Multipart parser (built-in only) — collects ALL files (merge needs several).
 function parseMultipart(req) {
   return new Promise((resolve, reject) => {
@@ -692,6 +974,7 @@ async function executeJob(job, payload) {
     else if (job.mode === 'ai-image') out = await runAiImage(job);
     else if (job.mode === 'ai-video') out = await runAiVideo(job);
     else if (job.mode === 'ai-video-free') out = await runAgnesVideo(job, payload);
+    else if (job.mode === 'ai-video-hf') out = await runHfVideo(job);
     else if (job.mode === 'merge') out = await runMerge(job, payload.inputPaths);
     else throw new Error('Unknown mode: ' + job.mode);
     const st = fs.statSync(out);
@@ -715,7 +998,7 @@ function publicJob(job) {
   return j;
 }
 function sanitizeParams(f) {
-  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free'].includes(f.mode) ? f.mode : 'text-to-video';
+  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf'].includes(f.mode) ? f.mode : 'text-to-video';
   const ratio = RATIOS[f.ratio] ? f.ratio : (RATIOS[f.aspect] ? f.aspect : '9:16');
   let duration = parseInt(f.duration, 10);
   if (!DURATIONS.includes(duration)) duration = 5;
@@ -730,7 +1013,7 @@ function sanitizeParams(f) {
     prompt: String(f.prompt || '').slice(0, 300),
     imageFormat: f.imageFormat === 'png' ? 'png' : 'jpg',
     transitions: f.transitions === 'true' || f.transitions === true || f.transitions === '1',
-    modelId: modelEntry ? modelEntry.id : (mode === 'ai-image' ? 'pollinations-flux' : (mode === 'ai-video' ? 'pollinations-wan-fast' : (mode === 'ai-video-free' ? AGNES_DEFAULT_MODEL_ID : null))),
+    modelId: modelEntry ? modelEntry.id : (mode === 'ai-image' ? 'pollinations-flux' : (mode === 'ai-video' ? 'pollinations-wan-fast' : (mode === 'ai-video-free' ? AGNES_DEFAULT_MODEL_ID : (mode === 'ai-video-hf' ? HF_DEFAULT_MODEL_ID : null)))),
     seed: Number.isInteger(seedRaw) && seedRaw >= 0 ? seedRaw : null,
   };
 }
@@ -747,20 +1030,28 @@ function createAiJob(fields) {
     }
     if (!picked || picked.provider !== 'agnes') params.modelId = AGNES_DEFAULT_MODEL_ID;
   }
+  // Hugging Face routing: picking an HF catalog model (any mode) means ai-video-hf.
+  if (picked && picked.provider === 'huggingface') params.mode = 'ai-video-hf';
+  if (params.mode === 'ai-video-hf') {
+    if (!KEYS.hf) {
+      return { error: 'provider key not configured: HF_TOKEN — Hugging Face video (free, your own ZeroGPU quota) needs your free Hugging Face account token set on the server (free signup at huggingface.co, no card; token at huggingface.co/settings/tokens). Free options without a token: Pollinations images + the local FFmpeg engine.', code: 501 };
+    }
+    if (!picked || picked.provider !== 'huggingface') params.modelId = HF_DEFAULT_MODEL_ID;
+  }
   if ((params.mode === 'ai-image' || params.mode === 'ai-video') && params.modelId) {
     const entry = MODEL_CATALOG.find(m => m.id === params.modelId);
     if (entry && entry.provider !== 'pollinations' && !modelAvailable(entry)) {
       return { error: `Model "${entry.name}" needs ${entry.key || 'a provider key'} — set it on the server to enable this model. Free option: Pollinations (no key).`, code: 501 };
     }
     if (entry && entry.provider !== 'pollinations' && entry.provider !== 'agnes' && modelAvailable(entry)) {
-      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.3. Wired today: Pollinations free models, Agnes free-promo video (mode "ai-video-free") + the local engine.`, code: 501 };
+      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.4. Wired today: Pollinations free models, Agnes free-promo video (mode "ai-video-free"), Hugging Face free video on your own ZeroGPU quota (mode "ai-video-hf") + the local engine.`, code: 501 };
     }
     if (entry && entry.provider === 'pollinations' && !entry.free && !entry.attempt) {
       return { error: `Model "${entry.name}" is not anonymous-free: ${entry.note}`, code: 501 };
     }
   }
   const id = crypto.randomBytes(6).toString('hex');
-  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : (params.mode === 'ai-video-free' ? 'agnes' : 'local-ffmpeg'));
+  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : (params.mode === 'ai-video-free' ? 'agnes' : (params.mode === 'ai-video-hf' ? 'huggingface' : 'local-ffmpeg')));
   const job = { id, status: 'queued', createdAt: new Date().toISOString(), engine, ...params, output: null, error: null };
   jobs.set(id, job);
   return { job };
@@ -768,7 +1059,7 @@ function createAiJob(fields) {
 
 // ---------------- HTTP ----------------
 function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) }); res.end(b); }
-const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free'];
+const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf'];
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -781,8 +1072,10 @@ const server = http.createServer(async (req, res) => {
         provider: PROVIDER, providerName: PROVIDER_NAME, engine: PROVIDER ? 'provider+local' : 'local-ffmpeg',
         providers: {
           pollinations: { free: true, tested: POLLINATIONS_TESTED, imageApi: 'image.pollinations.ai (Classic, anonymous)', videoModel: 'wan-fast via gen.pollinations.ai (paid_only — attempted anonymously, local fallback)' },
-          gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi, agnes: KEYS.agnes,
+          gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi, agnes: KEYS.agnes, huggingface: KEYS.hf,
         },
+        freeVideoHF: { provider: 'huggingface', keyConfigured: KEYS.hf, models: ['multimodalart/wan2-1-fast', 'Lightricks/ltx-video-distilled'], defaultModel: 'multimodalart/wan2-1-fast',
+          note: 'FREE — real AI text-to-video via Hugging Face ZeroGPU Spaces, authenticated with the user\'s own free HF account token (HF_TOKEN) so it uses HIS daily ZeroGPU quota (anonymous shared-IP quota was exhausted). Smallest settings (~2–3s clips) to conserve quota; generation can take minutes in the ZeroGPU queue; videos are usually silent (no audio). Mode: "ai-video-hf".' },
         freeVideo: { provider: 'agnes', keyConfigured: KEYS.agnes, models: ['agnes-video-2.5-flash', 'agnes-video-2.5', 'agnes-video-v2.0'], defaultModel: 'agnes-video-2.5-flash',
           note: 'FREE PROMO (limited-time, listed $0/second) — needs the free Agnes account key (AGNES_API_KEY) configured on the server. Default model agnes-video-2.5-flash; clips 4–12 seconds at 720P. Text-to-video + image-to-video (public image URL only) with automatic AAC audio. Mode: "ai-video-free". agnes-video-v2.0 was temporarily unavailable upstream on Dec 3, 2026 — use Flash.' },
         models: MODEL_CATALOG.length, freeModels: FREE_MODELS.length, freeModelIds: FREE_MODELS.map(m => m.id),
@@ -794,8 +1087,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/provider/generate' && req.method === 'POST') {
       const body = await readJsonBody(req).catch(() => ({}));
-      // Wired provider paths: Pollinations ai-image / ai-video, Agnes ai-video-free.
-      if (body.mode === 'ai-image' || body.mode === 'ai-video' || body.mode === 'ai-video-free' || body.modelId || body.model) {
+      // Wired provider paths: Pollinations ai-image / ai-video, Agnes ai-video-free, Hugging Face ai-video-hf.
+      if (body.mode === 'ai-image' || body.mode === 'ai-video' || body.mode === 'ai-video-free' || body.mode === 'ai-video-hf' || body.modelId || body.model) {
         const r = createAiJob(body);
         if (r.error) return json(res, r.code || 501, { error: r.error });
         // Image input for Agnes image-to-video: public URL, or base64 saved locally.
@@ -812,8 +1105,8 @@ const server = http.createServer(async (req, res) => {
         executeJob(r.job, payload);
         return json(res, 202, { jobId: r.job.id, status: r.job.status, mode: r.job.mode, engine: r.job.engine });
       }
-      if (!PROVIDER) return json(res, 501, { error: 'provider key not configured', detail: 'For paid/key models set GEMINI_API_KEY, RUNWARE_API_KEY or MUAPI_API_KEY on the server; for FREE PROMO video set AGNES_API_KEY (free Agnes account). FREE generation with no key at all: use mode "ai-image" (Pollinations) here, or the local FFmpeg engine via /api/generate.' });
-      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME}) but that provider's live call is not wired in v1.3. Wired today: Pollinations free models (mode "ai-image"/"ai-video"), Agnes free-promo video (mode "ai-video-free") + the local engine via /api/generate.` });
+      if (!PROVIDER && !KEYS.hf) return json(res, 501, { error: 'provider key not configured', detail: 'For paid/key models set GEMINI_API_KEY, RUNWARE_API_KEY or MUAPI_API_KEY on the server; for FREE PROMO video set AGNES_API_KEY (free Agnes account); for FREE Hugging Face video on your own ZeroGPU quota set HF_TOKEN (free HF account). FREE generation with no key at all: use mode "ai-image" (Pollinations) here, or the local FFmpeg engine via /api/generate.' });
+      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME || 'HF_TOKEN'}) but that provider's live call is not wired in v1.4. Wired today: Pollinations free models (mode "ai-image"/"ai-video"), Agnes free-promo video (mode "ai-video-free"), Hugging Face free video (mode "ai-video-hf") + the local engine via /api/generate.` });
     }
     if (url.pathname === '/api/generate' && req.method === 'POST') {
       const ct = req.headers['content-type'] || '';
@@ -834,7 +1127,7 @@ const server = http.createServer(async (req, res) => {
         const mp = await parseMultipart(req); fields = mp.fields; files = mp.files;
       }
       const params = sanitizeParams(fields);
-      if (params.mode === 'ai-image' || params.mode === 'ai-video' || params.mode === 'ai-video-free') {
+      if (params.mode === 'ai-image' || params.mode === 'ai-video' || params.mode === 'ai-video-free' || params.mode === 'ai-video-hf') {
         const r = createAiJob(fields);
         if (r.error) return json(res, r.code || 501, { error: r.error });
         // Pass an uploaded/base64 image through for Agnes image-to-video.
@@ -902,7 +1195,7 @@ const server = http.createServer(async (req, res) => {
       const fp = path.join(OUTPUTS, path.basename(url.pathname));
       if (!fs.existsSync(fp)) return json(res, 404, { error: 'Not found' });
       const ext = path.extname(fp).toLowerCase();
-      const type = ext === '.mp4' ? 'video/mp4' : ext === '.png' ? 'image/png' : 'image/jpeg';
+      const type = ext === '.mp4' ? 'video/mp4' : ext === '.webm' ? 'video/webm' : ext === '.png' ? 'image/png' : 'image/jpeg';
       res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `attachment; filename="${path.basename(fp)}"`, 'Content-Length': fs.statSync(fp).size });
       return fs.createReadStream(fp).pipe(res);
     }
