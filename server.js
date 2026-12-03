@@ -1,4 +1,4 @@
-// A4 Higgs Studio v1.3 — zero-dependency Node server (built-in modules only)
+// A4 Higgs Studio v1.5 — zero-dependency Node server (built-in modules only)
 // Higgsfield-style AI creative studio. LOCAL ENGINE: real videos/images are
 // rendered on this server with FFmpeg lavfi procedural scenes (gradients /
 // mandelbrot / noise) + DOP-style camera moves (zoompan) + VFX filters.
@@ -17,13 +17,27 @@
 // public Gradio Spaces, authenticated with the user's OWN free HF token
 // (env HF_TOKEN) so generations draw on HIS daily ZeroGPU quota instead of
 // the anonymous shared-IP quota (exhausted/overdrawn on this VM — see
-// ~/workspace/free-video-test/NOTES.md). Primary Space:
-// multimodalart/wan2-1-fast (/generate_video); fallback:
-// Lightricks/ltx-video-distilled (/text_to_video). Gradio 5 queue flow: POST /gradio_api/queue/join
-// {data:[...], fn_index, session_hash} -> GET /gradio_api/queue/data
-// (SSE) until process_completed / process_failed (real error text). These
-// models are usually SILENT — audio is detected per file via ffprobe,
-// never assumed. Without HF_TOKEN the mode returns a clear 501.
+// ~/workspace/free-video-test/NOTES.md). Gradio 5 queue flow: POST
+// /gradio_api/queue/join {data:[...], fn_index, session_hash} -> GET
+// /gradio_api/queue/data (SSE) until process_completed / process_failed
+// (real error text). These models are usually SILENT — audio is detected
+// per file via ffprobe, never assumed. Without HF_TOKEN the mode returns
+// a clear 501.
+// LENGTH FIX (v1.5, Dec 3, 2026 — from the Spaces' own app.py sources):
+// the live v1.4 outputs were ALL 57 frames / 30fps / 1.900s / 512x704 no
+// matter what was requested. Root causes: (1) multimodalart/wan2-1-fast is
+// IMAGE-to-video ONLY — its generate_video() raises "Please upload an
+// input image." when input_image is null, so every v1.4 text-to-video
+// call failed over to the fallback; (2) the LTX fallback was sent a FIXED
+// duration_ui=2, and LTX derives frames = round(duration_ui x 30) snapped
+// to 8n+1 -> exactly 57 frames = 1.9s every time. Fixes: LTX runs FIRST
+// for text-to-video with duration_ui scaled to the request (its ceiling
+// is 8.5s / 257 frames), and ANY provider clip (HF or Agnes) that comes
+// back shorter than ~85% of the requested duration is extended in-app to
+// the requested length with a seamless ping-pong (forward+reverse) FFmpeg
+// loop — labelled on the job as extended:"pingpong-loop" with the real
+// provider duration kept in providerDurationSec. Nothing is faked: the
+// gallery/status UI shows "AI clip Xs → extended to Ys (loop)".
 // FREE VIDEO (v1.2, protocol fixed v1.3): Agnes AI — video models
 // agnes-video-2.5-flash / agnes-video-2.5 are listed at $0/second
 // (limited-time promo) on a FREE Agnes account (no card). Wired for real
@@ -49,7 +63,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.4';
+const VERSION = '1.5';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -92,8 +106,8 @@ const MODEL_CATALOG = [
   { id: 'agnes-video-2.5-flash',   name: 'Agnes Video 2.5 Flash',         type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5-flash', note: 'FREE PROMO — listed $0/second promo (was $0.025/s) — needs free Agnes account key (AGNES_API_KEY; free signup at platform.agnes-ai.com, no card). DEFAULT Agnes model. Text-to-video + image-to-video (public image URL) WITH automatic audio (AAC). Clips 4–12 seconds, 720P only.' },
   { id: 'agnes-video-2.5',         name: 'Agnes Video 2.5',               type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-2.5', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY; free signup, no card). Same 2.5 protocol as Flash; app sends size 720P. Text-to-video + image-to-video (public image URL) WITH automatic audio (AAC). Clips 4–12 seconds.' },
   { id: 'agnes-video-v2',          name: 'Agnes Video v2.0',              type: 'video', provider: 'agnes',        free: true,  key: 'AGNES_API_KEY', model: 'agnes-video-v2.0', note: 'FREE PROMO — needs free Agnes account key (AGNES_API_KEY). NOTE: temporarily unavailable on Agnes (tested Dec 3, 2026 — upstream returned "Model agnes-video-v2.0 is temporarily unavailable") — use Flash instead.' },
-  { id: 'hf-wan2-1-fast',          name: 'Wan 2.1 Fast (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'multimodalart/wan2-1-fast', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Real AI text-to-video via the multimodalart/wan2-1-fast Space (Gradio). App sends the smallest settings (~2–3s clips) to conserve quota. Videos are usually silent (no audio).' },
-  { id: 'hf-ltx-video',            name: 'LTX Video Distilled (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'Lightricks/ltx-video-distilled', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Real AI text-to-video via the Lightricks/ltx-video-distilled Space (Gradio 5); wired as the automatic fallback if the Wan Space errors. (Lightricks/LTX-2-3 was NOT wired: it runs Gradio 6, whose queue stream rejected the Gradio 5 queue protocol in testing — 404 session_not_found.) Videos are usually silent (no audio).' },
+  { id: 'hf-wan2-1-fast',          name: 'Wan 2.1 Fast (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'multimodalart/wan2-1-fast', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). IMPORTANT (verified from this Space\'s own app.py, Dec 3, 2026): the Space is IMAGE-to-video ONLY — its generate_video raises "Please upload an input image." when no input image is given, so in this app\'s text-to-video mode it is only the second attempt after LTX and normally errors. Its duration_seconds is also hard-capped at 3.4s (frames = duration x 24fps, max 81 frames). Videos are usually silent (no audio).' },
+  { id: 'hf-ltx-video',            name: 'LTX Video Distilled (Hugging Face)', type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'Lightricks/ltx-video-distilled', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). The working TEXT-to-video engine (runs first; the Wan Space needs an input image). Native clips up to ~8.5s: the app scales duration_ui with your requested length (30fps, frames snapped to 8n+1, max 257). If the AI clip is still shorter than the duration you picked, the app auto-extends it to that length with a seamless ping-pong (forward+reverse) loop and labels it honestly in the gallery ("AI clip Xs → extended to Ys (loop)"). (Lightricks/LTX-2-3 was NOT wired: it runs Gradio 6, whose queue stream rejected the Gradio 5 queue protocol in testing — 404 session_not_found.) Videos are usually silent (no audio).' },
   { id: 'gemini-nano-banana',      name: 'Gemini Nano Banana',            type: 'image', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Free tier available WITH a free Google AI Studio key (GEMINI_API_KEY). Key required.' },
   { id: 'veo-3.1',                 name: 'Veo 3.1',                       type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API — Veo video is NOT in the free tier. Key required.' },
   { id: 'veo-3.1-fast',            name: 'Veo 3.1 Fast',                  type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API. Key required.' },
@@ -476,19 +490,42 @@ async function runAgnesVideo(job, payload = {}) {
 
 // ---------------- Hugging Face Spaces (FREE video, user's own quota) ----
 // Schemas verified Dec 3, 2026 from the live public info endpoints
-// (GET https://<space-host>/gradio_api/info):
-// PRIMARY  multimodalart/wan2-1-fast (Gradio 5.30.0), endpoint /generate_video,
-//   params IN ORDER: [input_image (Image, null for text-to-video), prompt,
-//   height (512; 128–896), width (896; 128–896), negative_prompt,
-//   duration_seconds (2; 0.3–3.4), guidance_scale (1.0), steps (4; 1–30),
-//   seed (42), randomize_seed (true)] -> returns [Generated Video (FileData), Seed]
-// FALLBACK Lightricks/ltx-video-distilled (Gradio 5.42.0), endpoint
-//   /text_to_video, params IN ORDER: [prompt, negative_prompt,
+// (GET https://<space-host>/gradio_api/info and /config) AND from both
+// Spaces' own app.py sources (fetched from their HF repos, Dec 3, 2026):
+// multimodalart/wan2-1-fast (Gradio 5.30.0), endpoint /generate_video
+//   (fn_index 2 in /config), params IN ORDER: [input_image (Image), prompt,
+//   height (slider 128–896 step 32, default 512), width (128–896 step 32,
+//   default 896), negative_prompt, duration_seconds (slider 0.3–3.4 step
+//   0.1, default 2), guidance_scale (0–20 step 0.5, default 1.0), steps
+//   (1–30, default 4), seed (default 42), randomize_seed (default true)]
+//   -> returns [Generated Video (FileData), Seed].
+//   *** app.py TRUTH: this Space is Wan2.1 IMAGE-to-video (14B I2V). Its
+//   generate_video() RAISES gr.Error("Please upload an input image.") when
+//   input_image is None — text-to-video through it is IMPOSSIBLE. When an
+//   image IS given: num_frames = clip(round(duration_seconds x 24fps), 8,
+//   81) exported at 24fps (so max ~3.4s), and height/width are floored to
+//   multiples of 32. v1.4 sent input_image=null, so EVERY "Wan" job
+//   actually failed over to LTX — the identical 512x704 outputs were LTX's.
+// Lightricks/ltx-video-distilled (Gradio 5.42.0), endpoint /text_to_video
+//   (fn_index 4 in /config), params IN ORDER: [prompt, negative_prompt,
 //   input_image_filepath (null), input_video_filepath (null), height_ui
-//   (512), width_ui (704), mode ("text-to-video"), duration_ui (2),
-//   ui_frames_to_use (9), seed_ui (42), randomize_seed (true),
-//   ui_guidance_scale (1), improve_texture_flag (true)]
-//   -> returns [Generated Video (FileData), Seed]
+//   (slider 256–1280 step 32, default 512), width_ui (256–1280 step 32,
+//   default 704), mode (dropdown, must be "text-to-video"), duration_ui
+//   (slider 0.3–8.5 step 0.1, default 2), ui_frames_to_use (slider 9–257
+//   step 8, default 9), seed_ui (default 42), randomize_seed (true),
+//   ui_guidance_scale (1–10, default 1), improve_texture_flag (true)]
+//   -> returns [Generated Video (FileData), Seed].
+//   *** app.py TRUTH: in text-to-video mode the frame count comes from
+//   duration_ui ONLY: frames = round(duration_ui x FPS=30) snapped to
+//   8n+1, clamped 9..257, exported at 30fps. ui_frames_to_use is IGNORED
+//   in text-to-video (it only caps conditioning frames in video-to-video
+//   mode). v1.4 sent a FIXED duration_ui=2 -> round(2x30)=60 -> snapped
+//   57 frames -> 57/30 = EXACTLY 1.900s on every job. That was the whole
+//   "sirf 1 second ki video" bug (plus the Wan I2V failover above).
+//   v1.5: LTX runs FIRST for text-to-video, duration_ui scales with the
+//   requested duration (capped at the Space's 8.5s), and the app extends
+//   any still-short provider clip to the requested length (ping-pong
+//   loop, see maybeExtendToRequestedDuration).
 // (Lightricks/LTX-2-3 was rejected as fallback: it runs Gradio 6.8 and its
 // queue/data stream answered the Gradio 5 queue protocol with
 // "unexpected_error: 404 session_not_found" in the Dec 3, 2026 test.)
@@ -512,10 +549,9 @@ async function runAgnesVideo(job, payload = {}) {
 // Every request carries Authorization: Bearer <HF_TOKEN> so the run counts
 // against the USER's daily ZeroGPU quota (anonymous calls from this VM's
 // shared egress IP were rejected: "You have exceeded your ZeroGPU runs
-// limit"). Settings are kept minimal (2–3s, fewest steps, small frames) to
-// conserve that quota. HF_SPACE / HF_ENDPOINT env vars override the PRIMARY
-// space host / endpoint without a code change.
-const HF_DEFAULT_MODEL_ID = 'hf-wan2-1-fast';
+// limit"). HF_SPACE / HF_ENDPOINT env vars override the WAN space
+// host / endpoint without a code change.
+const HF_DEFAULT_MODEL_ID = 'hf-ltx-video';
 const HF_TIMEOUT_MS = 10 * 60 * 1000; // ZeroGPU queue can be slow
 const HF_NEGATIVE_WAN = 'Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards, watermark, text, signature';
 function hfHostFromEnv(v, fallbackHost) {
@@ -530,10 +566,16 @@ const HF_SPACES = {
     space: 'multimodalart/wan2-1-fast',
     host: hfHostFromEnv(process.env.HF_SPACE, 'https://multimodalart-wan2-1-fast.hf.space'),
     endpoint: String(process.env.HF_ENDPOINT || 'generate_video').replace(/^\/+/, ''),
-    // Schema order: [input_image, prompt, height, width, negative_prompt,
-    // duration_seconds, guidance_scale, steps, seed, randomize_seed]
+    // Schema order (config-exact): [input_image, prompt, height, width,
+    // negative_prompt, duration_seconds, guidance_scale, steps, seed,
+    // randomize_seed] — sliders are numbers; height/width are multiples of
+    // 32 within 128–896; duration_seconds within 0.3–3.4.
+    // NOTE: input_image stays null here (this app mode is text-to-video),
+    // and the Space's app.py raises "Please upload an input image." for a
+    // null image — so this entry is expected to error in T2V and exists as
+    // the second attempt / for HF_SPACE overrides. LTX does the real T2V.
     buildData(job) {
-      const secs = job.duration >= 5 ? 3 : 2; // duration_seconds range 0.3–3.4 — keep quota burn low
+      const secs = job.duration >= 5 ? 3 : 2; // duration_seconds range 0.3–3.4 (frames = secs x 24, max 81)
       let h = 512, w = 896;
       if (job.ratio === '9:16') { h = 896; w = 512; }
       else if (job.ratio === '1:1') { h = 640; w = 640; }
@@ -545,19 +587,28 @@ const HF_SPACES = {
     space: 'Lightricks/ltx-video-distilled',
     host: 'https://lightricks-ltx-video-distilled.hf.space',
     endpoint: 'text_to_video',
-    // Schema order (from /gradio_api/info, Dec 3, 2026): [prompt,
-    // negative_prompt, input_image_filepath, input_video_filepath,
-    // height_ui, width_ui, mode, duration_ui, ui_frames_to_use, seed_ui,
-    // randomize_seed, ui_guidance_scale, improve_texture_flag]
-    // ui_frames_to_use minimum (9) + duration 2s keep the quota burn minimal.
+    // Schema order (config-exact, from /gradio_api/info + /config,
+    // Dec 3, 2026): [prompt, negative_prompt, input_image_filepath,
+    // input_video_filepath, height_ui, width_ui, mode, duration_ui,
+    // ui_frames_to_use, seed_ui, randomize_seed, ui_guidance_scale,
+    // improve_texture_flag]
+    // v1.5 LENGTH FIX: duration_ui now SCALES with the requested duration
+    // (slider range 0.3–8.5). Per the Space's app.py, text-to-video frames
+    // = round(duration_ui x 30fps) snapped to 8n+1, clamped 9–257 — v1.4's
+    // fixed duration_ui=2 always produced 57 frames = 1.9s. ui_frames_to_use
+    // is ignored by the Space in text-to-video mode, but we still send the
+    // matching snapped frame count (slider 9–257 step 8) so the request is
+    // internally consistent with the config.
     buildData(job) {
       let h = 512, w = 704;
       if (job.ratio === '9:16') { h = 704; w = 512; }
       else if (job.ratio === '1:1') { h = 640; w = 640; }
+      const durUi = Math.min(8.5, Math.max(0.3, parseInt(job.duration, 10) || 5));
+      const frames = Math.max(9, Math.min(257, Math.round((Math.round(durUi * 30) - 1) / 8) * 8 + 1));
       const hasSeed = Number.isInteger(job.seed);
       return [job.prompt || 'a beautiful scene, cinematic motion',
         'worst quality, inconsistent motion, blurry, jittery, distorted',
-        null, null, h, w, 'text-to-video', 2, 9, hasSeed ? job.seed : 42, !hasSeed, 1, true];
+        null, null, h, w, 'text-to-video', durUi, frames, hasSeed ? job.seed : 42, !hasSeed, 1, true];
     },
   },
 };
@@ -714,11 +765,19 @@ async function runHfVideo(job) {
   if (!token) throw new Error('provider key not configured: HF_TOKEN');
   const entry = MODEL_CATALOG.find(m => m.id === job.modelId);
   const pickedId = (entry && entry.provider === 'huggingface' && HF_SPACES[entry.id]) ? entry.id : HF_DEFAULT_MODEL_ID;
-  // Primary = the picked Space; the other wired Space is the fallback.
-  const order = [pickedId, ...Object.keys(HF_SPACES).filter(id => id !== pickedId)];
-  let lastErr = null;
+  job.hfRequestedModel = pickedId;
+  // v1.5 order: LTX FIRST for text-to-video (it genuinely supports T2V, up
+  // to ~8.5s native). The Wan Space is image-to-video only — its
+  // generate_video raises "Please upload an input image." for a null image
+  // (its own app.py), so in T2V it can only be the second attempt. (In
+  // v1.4 the picked-Wan-first order meant Wan always errored and every
+  // output silently came from LTX at a fixed 2s = 1.9s.)
+  const order = ['hf-ltx-video', 'hf-wan2-1-fast'];
+  let lastErr = null, attempts = 0, firstTriedSpace = null;
   for (const id of order) {
     const cfg = HF_SPACES[id];
+    attempts++;
+    if (!firstTriedSpace) firstTriedSpace = cfg.space;
     try {
       const out = await hfCallSpace(job, cfg, token);
       const meta = await probe(out);
@@ -726,7 +785,7 @@ async function runHfVideo(job) {
       job.engine = 'huggingface';
       job.providerModel = (MODEL_CATALOG.find(m => m.id === id) || {}).name || cfg.space;
       job.hfSpace = cfg.space;
-      if (id !== pickedId) job.hfFallbackFrom = HF_SPACES[pickedId].space;
+      if (attempts > 1) job.hfFallbackFrom = firstTriedSpace;
       return out;
     } catch (e) {
       lastErr = e;
@@ -736,7 +795,7 @@ async function runHfVideo(job) {
     }
   }
   if (job.hfErrors && job.hfErrors.length > 1) {
-    throw new Error('Hugging Face generation failed on both wired Spaces — primary: ' + job.hfErrors[0].error + ' | fallback: ' + job.hfErrors[1].error);
+    throw new Error('Hugging Face generation failed on both wired Spaces — first attempt (' + job.hfErrors[0].space + '): ' + job.hfErrors[0].error + ' | second attempt (' + job.hfErrors[1].space + '): ' + job.hfErrors[1].error);
   }
   throw lastErr || new Error('Hugging Face generation failed on all wired Spaces');
 }
@@ -964,6 +1023,61 @@ async function runMerge(job, inputPaths) {
   return out;
 }
 
+// ---------------- Guaranteed length: ping-pong extension (v1.5) --------
+// Free provider clips are SHORT and hard-capped by the Spaces themselves
+// (LTX max ~8.5s native, Wan max ~3.4s, Agnes clamps to 4–12s) while the
+// app lets the user pick 3/5/10/15/30s. So after a provider download, if
+// the REAL probed duration is < ~85% of the requested duration, the clip
+// is extended in-app to (approximately) the requested duration with a
+// ping-pong (forward + reverse) loop — seamless for short AI clips —
+// re-encoded at the job's ratio/resolution with the local engine's codec
+// settings (libx264 veryfast crf 21, 30fps, yuv420p). Audio, when the
+// provider file actually has a stream, is ping-pong-looped the same way
+// (areverse + concat, then stream_loop); silent clips stay silent —
+// hasAudio is re-probed from the final file, never assumed. The job is
+// labelled honestly: extended:"pingpong-loop", providerDurationSec:<real
+// provider seconds>, finalDurationSec:<probed final seconds>.
+async function extendWithPingPong(job, srcPath, targetSecs) {
+  const [W, H] = RATIOS[job.ratio] || RATIOS['9:16'];
+  const meta = await probe(srcPath);
+  const hasAudio = !!meta.hasAudio;
+  const ppPath = path.join(TMP, `pp-${job.id}.mp4`);
+  const vchain = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=30,setsar=1`;
+  if (hasAudio) {
+    await run('ffmpeg', ['-y', '-i', srcPath, '-filter_complex',
+      `[0:v]${vchain},split[a][b];[b]reverse[br];[a][br]concat=n=2:v=1:a=0,format=yuv420p[v];[0:a]aresample=44100,asplit[x][y];[y]areverse[ry];[x][ry]concat=n=2:v=0:a=1[au]`,
+      '-map', '[v]', '-map', '[au]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-c:a', 'aac', '-b:a', '128k', ppPath]);
+  } else {
+    await run('ffmpeg', ['-y', '-i', srcPath, '-filter_complex',
+      `[0:v]${vchain},split[a][b];[b]reverse[br];[a][br]concat=n=2:v=1:a=0,format=yuv420p[v]`,
+      '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', ppPath]);
+  }
+  const outPath = path.join(OUTPUTS, `higgs-${job.id}.mp4`);
+  const args = ['-y', '-stream_loop', '-1', '-i', ppPath, '-t', String(targetSecs),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-movflags', '+faststart'];
+  if (hasAudio) args.push('-c:a', 'aac', '-b:a', '128k');
+  args.push(outPath);
+  await run('ffmpeg', args);
+  try { fs.unlinkSync(ppPath); } catch {}
+  return outPath;
+}
+async function maybeExtendToRequestedDuration(job, srcPath) {
+  const target = parseInt(job.duration, 10) || 0;
+  if (!target) return srcPath;
+  const meta = await probe(srcPath);
+  const real = meta.duration || 0;
+  if (!real) return srcPath;
+  job.providerDurationSec = Math.round(real * 10) / 10;
+  if (real >= target * 0.85) return srcPath; // provider delivered (nearly) the asked length — untouched
+  const outPath = await extendWithPingPong(job, srcPath, target);
+  const fin = await probe(outPath);
+  job.extended = 'pingpong-loop';
+  job.finalDurationSec = Math.round((fin.duration || 0) * 10) / 10;
+  job.hasAudio = !!fin.hasAudio;
+  if (outPath !== srcPath) { try { fs.unlinkSync(srcPath); } catch {} }
+  return outPath;
+}
+
 async function executeJob(job, payload) {
   job.status = 'processing';
   try {
@@ -977,6 +1091,14 @@ async function executeJob(job, payload) {
     else if (job.mode === 'ai-video-hf') out = await runHfVideo(job);
     else if (job.mode === 'merge') out = await runMerge(job, payload.inputPaths);
     else throw new Error('Unknown mode: ' + job.mode);
+    // Guaranteed length (v1.5): provider clips (HF / Agnes) that come back
+    // shorter than ~85% of the requested duration are extended to the
+    // requested length with a ping-pong loop. A failure here must NOT kill
+    // an otherwise-good generation — keep the original clip and record why.
+    if (job.mode === 'ai-video-hf' || job.mode === 'ai-video-free') {
+      try { out = await maybeExtendToRequestedDuration(job, out); }
+      catch (e) { job.extendedError = String(e.message || e).slice(0, 300); }
+    }
     const st = fs.statSync(out);
     job.status = 'done';
     job.output = '/outputs/' + path.basename(out);
@@ -1044,7 +1166,7 @@ function createAiJob(fields) {
       return { error: `Model "${entry.name}" needs ${entry.key || 'a provider key'} — set it on the server to enable this model. Free option: Pollinations (no key).`, code: 501 };
     }
     if (entry && entry.provider !== 'pollinations' && entry.provider !== 'agnes' && modelAvailable(entry)) {
-      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.4. Wired today: Pollinations free models, Agnes free-promo video (mode "ai-video-free"), Hugging Face free video on your own ZeroGPU quota (mode "ai-video-hf") + the local engine.`, code: 501 };
+      return { error: `Provider key detected for "${entry.name}" but the live ${entry.provider} call is not wired in v1.5. Wired today: Pollinations free models, Agnes free-promo video (mode "ai-video-free"), Hugging Face free video on your own ZeroGPU quota (mode "ai-video-hf") + the local engine.`, code: 501 };
     }
     if (entry && entry.provider === 'pollinations' && !entry.free && !entry.attempt) {
       return { error: `Model "${entry.name}" is not anonymous-free: ${entry.note}`, code: 501 };
@@ -1074,10 +1196,10 @@ const server = http.createServer(async (req, res) => {
           pollinations: { free: true, tested: POLLINATIONS_TESTED, imageApi: 'image.pollinations.ai (Classic, anonymous)', videoModel: 'wan-fast via gen.pollinations.ai (paid_only — attempted anonymously, local fallback)' },
           gemini: KEYS.gemini, runware: KEYS.runware, muapi: KEYS.muapi, agnes: KEYS.agnes, huggingface: KEYS.hf,
         },
-        freeVideoHF: { provider: 'huggingface', keyConfigured: KEYS.hf, models: ['multimodalart/wan2-1-fast', 'Lightricks/ltx-video-distilled'], defaultModel: 'multimodalart/wan2-1-fast',
-          note: 'FREE — real AI text-to-video via Hugging Face ZeroGPU Spaces, authenticated with the user\'s own free HF account token (HF_TOKEN) so it uses HIS daily ZeroGPU quota (anonymous shared-IP quota was exhausted). Smallest settings (~2–3s clips) to conserve quota; generation can take minutes in the ZeroGPU queue; videos are usually silent (no audio). Mode: "ai-video-hf".' },
+        freeVideoHF: { provider: 'huggingface', keyConfigured: KEYS.hf, models: ['Lightricks/ltx-video-distilled', 'multimodalart/wan2-1-fast'], defaultModel: 'Lightricks/ltx-video-distilled',
+          note: 'FREE — real AI text-to-video via Hugging Face ZeroGPU Spaces, authenticated with the user\'s own free HF account token (HF_TOKEN) so it uses HIS daily ZeroGPU quota (anonymous shared-IP quota was exhausted). LTX Video Distilled runs FIRST (real text-to-video; duration scales with the request, native ceiling ~8.5s); the Wan 2.1 Space is image-to-video only (its generate_video requires an input image — verified from its app.py) so it is only a second attempt. Any provider clip shorter than the requested duration is auto-extended to that length in-app with a ping-pong (forward+reverse) loop and labelled extended:"pingpong-loop" with providerDurationSec kept honest. Generation can take minutes in the ZeroGPU queue; videos are usually silent (no audio). Mode: "ai-video-hf".' },
         freeVideo: { provider: 'agnes', keyConfigured: KEYS.agnes, models: ['agnes-video-2.5-flash', 'agnes-video-2.5', 'agnes-video-v2.0'], defaultModel: 'agnes-video-2.5-flash',
-          note: 'FREE PROMO (limited-time, listed $0/second) — needs the free Agnes account key (AGNES_API_KEY) configured on the server. Default model agnes-video-2.5-flash; clips 4–12 seconds at 720P. Text-to-video + image-to-video (public image URL only) with automatic AAC audio. Mode: "ai-video-free". agnes-video-v2.0 was temporarily unavailable upstream on Dec 3, 2026 — use Flash.' },
+          note: 'FREE PROMO (limited-time, listed $0/second) — needs the free Agnes account key (AGNES_API_KEY) configured on the server. Default model agnes-video-2.5-flash; clips 4–12 seconds at 720P. Text-to-video + image-to-video (public image URL only) with automatic AAC audio. If the returned clip is shorter than the requested duration, the app auto-extends it to that length with a ping-pong (forward+reverse) loop (audio looped too) and labels it extended:"pingpong-loop". Mode: "ai-video-free". agnes-video-v2.0 was temporarily unavailable upstream on Dec 3, 2026 — use Flash.' },
         models: MODEL_CATALOG.length, freeModels: FREE_MODELS.length, freeModelIds: FREE_MODELS.map(m => m.id),
         modes: MODES, themes: Object.keys(THEMES), cameraPresets: CAMERA_IDS.length, cameras: CAMERA_IDS,
         vfx: VFX_IDS, durations: DURATIONS, ratios: Object.keys(RATIOS), font: FONT ? path.basename(FONT) : 'default' });
@@ -1106,7 +1228,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 202, { jobId: r.job.id, status: r.job.status, mode: r.job.mode, engine: r.job.engine });
       }
       if (!PROVIDER && !KEYS.hf) return json(res, 501, { error: 'provider key not configured', detail: 'For paid/key models set GEMINI_API_KEY, RUNWARE_API_KEY or MUAPI_API_KEY on the server; for FREE PROMO video set AGNES_API_KEY (free Agnes account); for FREE Hugging Face video on your own ZeroGPU quota set HF_TOKEN (free HF account). FREE generation with no key at all: use mode "ai-image" (Pollinations) here, or the local FFmpeg engine via /api/generate.' });
-      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME || 'HF_TOKEN'}) but that provider's live call is not wired in v1.4. Wired today: Pollinations free models (mode "ai-image"/"ai-video"), Agnes free-promo video (mode "ai-video-free"), Hugging Face free video (mode "ai-video-hf") + the local engine via /api/generate.` });
+      return json(res, 501, { error: 'provider integration stub', detail: `Provider key detected (${PROVIDER_NAME || 'HF_TOKEN'}) but that provider's live call is not wired in v1.5. Wired today: Pollinations free models (mode "ai-image"/"ai-video"), Agnes free-promo video (mode "ai-video-free"), Hugging Face free video (mode "ai-video-hf") + the local engine via /api/generate.` });
     }
     if (url.pathname === '/api/generate' && req.method === 'POST') {
       const ct = req.headers['content-type'] || '';
