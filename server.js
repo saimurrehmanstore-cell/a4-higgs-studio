@@ -82,7 +82,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.7';
+const VERSION = '1.8';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -131,6 +131,7 @@ const MODEL_CATALOG = [
   { id: 'hf-ltx-2-3',              name: 'LTX-2.3 — sab se best FREE (Hugging Face, AUDIO ke saath)', type: 'video', provider: 'huggingface', free: true, key: 'HF_TOKEN', model: 'Lightricks/LTX-2-3', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). The BEST free model wired (v1.7): native resolution up to 1536x1024 (9:16 mein 1024x1536 — free models mein sab se zyada), 1–10 second native clips at 24fps, aur ye model video ke SAATH AUDIO bhi generate karta hai (doosre HF models aam taur par khamosh hote hain). Quota cost: flat 75 GPU-seconds per video (purane LTX ke ~150 se aadha). Ye Space Gradio 6 par hai — is ka queue protocol pehle fail hua tha (404 session_not_found), is liye v1.7 mein ye naye /call protocol se wired hai; pehla asal generation test quota reset ke baad hoga. Agar AI clip tumhari chuni hui length se chhota ho to app usay ping-pong loop se exact length tak barha deta hai aur gallery mein saaf label karta hai.' },
   { id: 'hf-cogvideox-2b',         name: 'CogVideoX-2B (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'zai-org/CogVideoX-2B-Space', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Fixed ~6 second clip, 720x480, 8fps, silent (no audio). HONEST WARNING: is ki quota cost boht zyada hai — flat 240 GPU-seconds, matlab din ki free quota (~300) ka zyada tar hissa EK video mein. Sirf tab chuno jab khaas taur par yehi model try karna ho; roz ke istemal ke liye LTX-2.3 ya Saver behtar hai. Ye model sirf tab chalta hai jab TUM isay chuno — auto-fallback mein kabhi nahi aata.' },
   { id: 'hf-cogvideox-5b',         name: 'CogVideoX-5B (Hugging Face)',   type: 'video', provider: 'huggingface',  free: true,  key: 'HF_TOKEN', model: 'zai-org/CogVideoX-5B-Space', note: 'FREE — runs on your own Hugging Face account\'s daily ZeroGPU quota (HF_TOKEN; free HF account, no card). Bigger CogVideoX: fixed ~6 second clip, 720x480, 8fps, silent (no audio). HONEST WARNING: quota cost flat 300 GPU-seconds — takreeban POORI din ki free quota ek hi video mein khatam. Sirf tab chuno jab khaas taur par yehi model try karna ho. Ye model sirf tab chalta hai jab TUM isay chuno — auto-fallback mein kabhi nahi aata.' },
+  { id: 'unlimited-ai-cam',        name: 'AI Tasveer → Video — Lagbhag UNLIMITED FREE', type: 'video', provider: 'combo', free: true, model: 'flux', note: 'LAGBHAG UNLIMITED FREE — koi rozana quota nahi. Pehle tumhare prompt se aik FREE AI tasveer banti hai (Pollinations Flux, bina account, bina key), phir app usi tasveer par camera animation (zoom / pan / orbit — jo Camera preset tum chuno) laga kar video bana deta hai, 15 second tak, kisi bhi ratio mein. Sirf aik chhoti rukawat hai: Pollinations ki free tasveer wali service aik IP se takreeban 45 second mein aik tasveer deti hai — us ke ilawa jitni marzi videos. HONEST NOTE: ye asal generative video NAHI hai — tasveer ke andar cheezain khud harkat nahi kartin, camera harkat karta hai. Asal AI harkat ke liye Agnes ya Hugging Face models hain (un par quota hai). Ye model un logon ke liye hai jin ko baghair quota ki fikr ke boht si videos chahiyein.' },
   { id: 'gemini-nano-banana',      name: 'Gemini Nano Banana',            type: 'image', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Free tier available WITH a free Google AI Studio key (GEMINI_API_KEY). Key required.' },
   { id: 'veo-3.1',                 name: 'Veo 3.1',                       type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API — Veo video is NOT in the free tier. Key required.' },
   { id: 'veo-3.1-fast',            name: 'Veo 3.1 Fast',                  type: 'video', provider: 'gemini',       free: false, key: 'GEMINI_API_KEY', note: 'Paid via Gemini API. Key required.' },
@@ -313,6 +314,18 @@ async function runAiImage(job) {
   fs.writeFileSync(out, r.body);
   job.engine = 'pollinations';
   job.providerModel = entry.name;
+  return out;
+}
+// COMBO (v1.8) — "Lagbhag Unlimited": a FREE Pollinations AI image
+// (anonymous, no key, no daily quota — only a ~45s-per-image pacing limit
+// per IP) animated locally with the image-to-video camera pipeline.
+// Honestly NOT generative video: the camera moves, the scene does not.
+async function runAiImg2Video(job) {
+  const imgPath = await runAiImage(job); // catalog entry model 'flux'
+  job.comboImage = path.basename(imgPath);
+  const out = await runImageToVideo(job, imgPath);
+  job.engine = 'pollinations-image+local-camera';
+  job.providerModel = 'Pollinations Flux (free AI image) → local camera animation';
   return out;
 }
 // gen.pollinations.ai video: models are paid_only (Pollen). Attempt the
@@ -1321,6 +1334,7 @@ async function executeJob(job, payload) {
     else if (job.mode === 'ai-video') out = await runAiVideo(job);
     else if (job.mode === 'ai-video-free') out = await runAgnesVideo(job, payload);
     else if (job.mode === 'ai-video-hf') out = await runHfVideo(job);
+    else if (job.mode === 'ai-img2video') out = await runAiImg2Video(job);
     else if (job.mode === 'merge') out = await runMerge(job, payload.inputPaths);
     else throw new Error('Unknown mode: ' + job.mode);
     // Guaranteed length (v1.5): provider clips (HF / Agnes) that come back
@@ -1352,11 +1366,11 @@ function publicJob(job) {
   return j;
 }
 function sanitizeParams(f) {
-  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf'].includes(f.mode) ? f.mode : 'text-to-video';
+  const mode = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf', 'ai-img2video'].includes(f.mode) ? f.mode : 'text-to-video';
   const ratio = RATIOS[f.ratio] ? f.ratio : (RATIOS[f.aspect] ? f.aspect : '9:16');
   let duration = parseInt(f.duration, 10);
   if (!DURATIONS.includes(duration)) duration = 5;
-  if (mode === 'image-to-video') duration = Math.min(duration, I2V_MAX);
+  if (mode === 'image-to-video' || mode === 'ai-img2video') duration = Math.min(duration, I2V_MAX);
   const modelEntry = MODEL_CATALOG.find(m => m.id === f.modelId || m.id === f.model);
   const seedRaw = parseInt(f.seed, 10);
   return {
@@ -1386,6 +1400,8 @@ function createAiJob(fields) {
   }
   // Hugging Face routing: picking an HF catalog model (any mode) means ai-video-hf.
   if (picked && picked.provider === 'huggingface') params.mode = 'ai-video-hf';
+  // Combo routing (v1.8): the Lagbhag-Unlimited model means ai-img2video.
+  if (picked && picked.provider === 'combo') params.mode = 'ai-img2video';
   if (params.mode === 'ai-video-hf') {
     if (!KEYS.hf) {
       return { error: 'provider key not configured: HF_TOKEN — Hugging Face video (free, your own ZeroGPU quota) needs your free Hugging Face account token set on the server (free signup at huggingface.co, no card; token at huggingface.co/settings/tokens). Free options without a token: Pollinations images + the local FFmpeg engine.', code: 501 };
@@ -1405,7 +1421,7 @@ function createAiJob(fields) {
     }
   }
   const id = crypto.randomBytes(6).toString('hex');
-  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : (params.mode === 'ai-video-free' ? 'agnes' : (params.mode === 'ai-video-hf' ? 'huggingface' : 'local-ffmpeg')));
+  const engine = params.mode === 'ai-image' ? 'pollinations' : (params.mode === 'ai-video' ? 'pollinations-attempt' : (params.mode === 'ai-video-free' ? 'agnes' : (params.mode === 'ai-video-hf' ? 'huggingface' : (params.mode === 'ai-img2video' ? 'pollinations+camera' : 'local-ffmpeg'))));
   const job = { id, status: 'queued', createdAt: new Date().toISOString(), engine, ...params, output: null, error: null };
   jobs.set(id, job);
   return { job };
@@ -1413,7 +1429,7 @@ function createAiJob(fields) {
 
 // ---------------- HTTP ----------------
 function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) }); res.end(b); }
-const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf'];
+const MODES = ['text-to-video', 'image-to-video', 'text-to-image', 'merge', 'ai-image', 'ai-video', 'ai-video-free', 'ai-video-hf', 'ai-img2video'];
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
