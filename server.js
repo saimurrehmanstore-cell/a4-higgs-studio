@@ -82,7 +82,7 @@ const TMP = path.join(ROOT, 'data', 'tmp');
 for (const d of [UPLOADS, OUTPUTS, TMP]) fs.mkdirSync(d, { recursive: true });
 const PORT = process.env.PORT || 3000;
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const VERSION = '1.8';
+const VERSION = '1.8.1';
 
 const FONT_CANDIDATES = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
@@ -302,7 +302,20 @@ async function runAiImage(job) {
   job.seed = seed;
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(job.prompt || 'a beautiful scene')}?width=${w}&height=${h}&seed=${seed}&model=${encodeURIComponent(model)}`;
   job.providerUrl = 'image.pollinations.ai/prompt/…';
-  const r = await fetchBuffer(url, 150000);
+  // Retry on the Classic API's pacing limits (429/503 "at its limit"):
+  // from a busy shared server IP these are common, and the API itself
+  // asks for a short wait (Retry-After). Up to 4 attempts with growing
+  // waits — this is what makes the Lagbhag-Unlimited combo reliable.
+  let r = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    r = await fetchBuffer(url, 150000);
+    if (r.status === 200) break;
+    if (![429, 503, 502].includes(r.status) || attempt === 4) break;
+    const ra = parseInt((r.headers && (r.headers['retry-after'] || r.headers['Retry-After'])) || '', 10);
+    const waitS = Math.min(60, Number.isFinite(ra) && ra > 0 ? ra + 2 : 12 * attempt);
+    job.pollinationsRetries = attempt;
+    await new Promise(res => setTimeout(res, waitS * 1000));
+  }
   const ct = String(r.headers['content-type'] || '');
   const isJpeg = r.body.length > 2 && r.body[0] === 0xFF && r.body[1] === 0xD8;
   const isPng = r.body.length > 4 && r.body[0] === 0x89 && r.body[1] === 0x50;
